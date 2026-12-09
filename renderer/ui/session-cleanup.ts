@@ -26,9 +26,14 @@ function rowKey(item: CleanupItem): string {
   return item.kind === 'note' ? `note:${item.id}` : `recording:${item.path}`;
 }
 
-function formatDuration(seconds: number): string {
-  const whole = Math.round(seconds);
-  return whole < 60 ? `about ${whole}s` : `about ${Math.floor(whole / 60)}m ${whole % 60}s`;
+// The file's own length reads as "12m 4s"; a size-based estimate as "about …".
+function formatDuration(item: { durationSeconds?: number; durationEstimated?: boolean }): string {
+  const whole = Math.round(item.durationSeconds ?? 0);
+  const h = Math.floor(whole / 3600);
+  const m = Math.floor((whole % 3600) / 60);
+  const s = whole % 60;
+  const text = h > 0 ? `${h}h ${m}m ${s}s` : m > 0 ? `${m}m ${s}s` : `${s}s`;
+  return item.durationEstimated ? `about ${text}` : text;
 }
 
 function describeItem(item: CleanupItem): string {
@@ -44,12 +49,12 @@ function describeItem(item: CleanupItem): string {
     );
   }
   if (item.kind === 'recording') {
-    if (item.durationSeconds !== undefined) parts.push(formatDuration(item.durationSeconds));
+    if (item.durationSeconds !== undefined) parts.push(formatDuration(item));
     parts.push(item.empty ? 'No speech found' : 'Not transcribed');
     if (!item.deletable && !item.transcribing) parts.push('Transcribe it to check before deleting');
     return parts.join(' · ');
   }
-  if (item.durationSeconds !== undefined) parts.push(formatDuration(item.durationSeconds));
+  if (item.durationSeconds !== undefined) parts.push(formatDuration(item));
   if (item.empty) parts.push('Empty transcript');
   else parts.push(`${item.transcriptChars.toLocaleString()} characters`);
   if (item.speakers > 0) parts.push(`${item.speakers} speaker${item.speakers === 1 ? '' : 's'}`);

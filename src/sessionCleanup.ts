@@ -19,6 +19,7 @@ import {
   parseLiveNotesField,
 } from './outputService';
 import { fingerprintTranscript } from './transcriptCutoff';
+import { readAudioDurationSeconds } from './audioDuration';
 
 export interface CleanupVerdict {
   /** Fingerprint of the transcript the verdict was made on. */
@@ -46,8 +47,10 @@ export interface CleanupNote {
   reason?: string;
   /** The summary written when it was transcribed, capped at SUMMARY_PREVIEW_CHARS. */
   summary?: string;
-  /** Estimated from the local audio's size (64 kbps Opus), when it is here. */
+  /** Length of the recording: its local audio (see audioDuration) or the transcript's segment headers. */
   durationSeconds?: number;
+  /** durationSeconds is a size-based estimate, not the file's own length. */
+  durationEstimated?: boolean;
   /** Length of the whole transcript, not just the preview. */
   transcriptChars: number;
   /** Distinct speaker labels (참가자N / Speaker N) in the transcript. */
@@ -65,8 +68,10 @@ export interface CleanupRecording {
   title: string;
   createdAt: string;
   size: number;
-  /** Estimated from the size of a 64 kbps Opus recording. */
+  /** Length of the recording (see audioDuration). */
   durationSeconds?: number;
+  /** durationSeconds is a size-based estimate, not the file's own length. */
+  durationEstimated?: boolean;
   /** A transcription is running for it right now; it cannot be deleted. */
   transcribing?: boolean;
   /** A transcription ran and came back blank, but no note was kept. */
@@ -125,13 +130,40 @@ export function countSpeakers(transcript: string): number {
 }
 
 // The app records Opus/WebM at 64 kbps (8000 bytes per second). Used only to
-// show an approximate length for recordings that were never transcribed.
+// show an approximate length when the file's header declares none.
 export const OPUS_BYTES_PER_SECOND = 8000;
 const ESTIMATED_EXTENSIONS = new Set(['.webm', '.opus', '.ogg']);
 
 export function estimateDurationSeconds(sizeBytes: number, ext: string): number | undefined {
   if (!ESTIMATED_EXTENSIONS.has(ext.toLowerCase())) return undefined;
   return sizeBytes / OPUS_BYTES_PER_SECOND;
+}
+
+// Batch transcripts of long recordings carry `[Segment N: HH:MM:SS ~ HH:MM:SS]`
+// headers; the last one ends at the recording's measured length.
+const SEGMENT_END = /^\[Segment \d+: [0-9:]+ ~ (\d{2,}):(\d{2}):(\d{2})\]$/gm;
+
+/** The recording's length from a transcript's last segment header, or undefined. */
+export function transcriptDurationSeconds(transcript: string): number | undefined {
+  let last: RegExpMatchArray | undefined;
+  for (const match of transcript.matchAll(SEGMENT_END)) last = match;
+  if (!last) return undefined;
+  return Number(last[1]) * 3600 + Number(last[2]) * 60 + Number(last[3]);
+}
+
+/**
+ * The audio's length as its header declares it (WebM Duration from the
+ * header remux after recording, or an M4A movie header), else estimated
+ * from its size.
+ */
+export function audioDuration(
+  filePath: string,
+  sizeBytes: number,
+): Pick<CleanupRecording, 'durationSeconds' | 'durationEstimated'> {
+  const exact = readAudioDurationSeconds(filePath);
+  if (exact !== undefined) return { durationSeconds: exact };
+  const estimate = estimateDurationSeconds(sizeBytes, path.extname(filePath));
+  return estimate !== undefined ? { durationSeconds: estimate, durationEstimated: true } : {};
 }
 
 // What the judge reads. A long meeting is sampled from its start, middle and
@@ -413,11 +445,15 @@ export function toCleanupNote(
     }
   }
   const audioLocal = audioSize !== undefined;
-  const durationSeconds =
-    audio !== undefined && audioSize !== undefined
-      ? estimateDurationSeconds(audioSize, path.extname(audio))
-      : undefined;
   const text = (note.transcript ?? '').trim();
+  // The audio's own header first; a transcript's segment headers also give
+  // the length when the audio is only in Drive; a size estimate comes last.
+  let duration: Pick<CleanupNote, 'durationSeconds' | 'durationEstimated'> =
+    audio !== undefined && audioSize !== undefined ? audioDuration(audio, audioSize) : {};
+  if (duration.durationSeconds === undefined || duration.durationEstimated) {
+    const fromTranscript = transcriptDurationSeconds(text);
+    if (fromTranscript !== undefined) duration = { durationSeconds: fromTranscript };
+  }
   const summary = (note.summary ?? '').trim();
   // Checked by path even when the audio is only in Drive: a regenerate or
   // merge that downloads it first is keyed by that path.
@@ -433,7 +469,7 @@ export function toCleanupNote(
     empty: state.empty,
     ...(state.reason !== undefined ? { reason: state.reason } : {}),
     ...(summary ? { summary: summary.slice(0, SUMMARY_PREVIEW_CHARS) } : {}),
-    ...(durationSeconds !== undefined ? { durationSeconds } : {}),
+    ...duration,
     transcriptChars: text.length,
     speakers: countSpeakers(text),
     hasNotes: note.hasNotes,
@@ -513,7 +549,7 @@ export async function evaluateRecording(
   // Text kept only in a legacy sidecar has no note to judge it with.
   if (sidecarText) return undefined;
 
-  const durationSeconds = estimateDurationSeconds(stats.size, ext);
+  const duration = audioDuration(filePath, stats.size);
   const parts = path.basename(file, ext).split('_');
   parts.pop();
   const empty = sidecarText === '';
@@ -523,9 +559,13 @@ export async function evaluateRecording(
     title: parts.join('_') || 'Untitled',
     createdAt: stats.birthtime.toISOString(),
     size: stats.size,
-    ...(durationSeconds !== undefined ? { durationSeconds } : {}),
+    ...duration,
     ...(transcribing ? { transcribing } : {}),
     empty,
-    deletable: isDeletableRecording({ transcribing, empty, durationSeconds }),
+    deletable: isDeletableRecording({
+      transcribing,
+      empty,
+      durationSeconds: duration.durationSeconds,
+    }),
   };
 }
