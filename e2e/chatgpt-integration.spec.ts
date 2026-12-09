@@ -490,9 +490,10 @@ test('signed-out card, text-only settings and explicit API billing preserve exis
   expect(gates.transcriptionProvider).toBeNull();
   expect(gates.transcriptionProviderIssue).toMatch(/choose|select/i);
   await settings();
-  await page.getByRole('tab', { name: 'Transcription and summary', exact: true }).click();
+  await page.getByRole('tab', { name: 'Transcription', exact: true }).click();
   await page.getByLabel('Transcription service', { exact: true }).selectOption('openai');
-  // The notice links to the key on the AI connection tab.
+  // The OpenAI key now sits under the service, and the notice links to it.
+  await expect(page.locator('#config-pane-transcription #openaiApiKey')).toBeVisible();
   await page
     .locator('#transcriptionProviderNotice')
     .getByRole('button', { name: 'Add an OpenAI API key', exact: true })
@@ -555,7 +556,7 @@ test('unrelated Gemini settings save preserves retired raw Codex STT until an ex
   });
   await page.locator('#settingsButton').click();
   await expect(page.getByLabel('Summary provider', { exact: true })).toHaveValue('gemini');
-  await page.getByRole('tab', { name: 'Transcription and summary', exact: true }).click();
+  await page.getByRole('tab', { name: 'Transcription', exact: true }).click();
   await page.locator('#knownWordsField').fill('synthetic-preservation-term');
   await page.locator('#saveConfig').click();
   await expect(page.locator('#configModal')).not.toBeVisible();
@@ -568,7 +569,7 @@ test('unrelated Gemini settings save preserves retired raw Codex STT until an ex
   expect(gate.transcriptionProviderIssue).toContain('Codex transcription was removed');
   await page.locator('#settingsButton').click();
   await capture('legacy-gemini-preserved-after-unrelated-save');
-  await page.getByRole('tab', { name: 'Transcription and summary', exact: true }).click();
+  await page.getByRole('tab', { name: 'Transcription', exact: true }).click();
   await page.getByLabel('Transcription service', { exact: true }).selectOption('gemini');
   await page.locator('#saveConfig').click();
   await expect(page.locator('#configModal')).not.toBeVisible();
@@ -688,9 +689,8 @@ test('injected fake profile switch reloads models and exposes keyboard labels', 
   await fake('plan');
   await settings();
   const account = page.getByRole('combobox', { name: 'Account or workspace', exact: true });
-  const model = page
-    .getByRole('group', { name: 'ChatGPT', exact: true })
-    .getByRole('combobox', { name: 'Summary model optional', exact: true });
+  // The sign-in card and the model share the Summary tab.
+  const model = page.locator('#chatgptModelSelect');
   await expect(model).toBeEnabled();
   await account.focus();
   await expect(account).toBeFocused();
@@ -702,10 +702,13 @@ test('injected fake profile switch reloads models and exposes keyboard labels', 
   await expect(model.locator('option[value="fake-a-model"]')).toHaveCount(0);
   await account.press('Tab');
   await expect(page.getByRole('button', { name: 'Add account', exact: true })).toBeFocused();
-  await page.getByRole('button', { name: 'Add account', exact: true }).press('Tab');
-  await expect(page.locator('#chatgptManageUsage')).toBeFocused();
+  await page.locator('#chatgptManageUsage').focus();
   await page.locator('#chatgptManageUsage').press('Tab');
-  await expect(model).toBeFocused();
+  await expect(
+    page
+      .getByRole('group', { name: 'Model', exact: true })
+      .getByRole('combobox', { name: 'ChatGPT model optional', exact: true }),
+  ).toBeFocused();
   await capture('fake-profile-model-keyboard');
 });
 
@@ -924,7 +927,8 @@ test('missing AI auth opens setup only when Ask is submitted and retains questio
   await page.locator('#chatInput').fill('Synthetic retained setup question');
   await page.locator('#chatSend').press('Enter');
   await expect(page.locator('#configModal')).toBeVisible();
-  await expect(page.locator('#config-tab-ai')).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('#config-tab-summary')).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('#chatgptLogin')).toBeFocused();
   await expect(page.locator('#chatInput')).toHaveValue('Synthetic retained setup question');
   await expect(page.locator('#chatMessages .chat-message')).toHaveCount(0);
   expect(await dialogMessages()).toEqual([]);
@@ -939,7 +943,8 @@ test('missing Gemini key gates explicit audio action without processing saved fi
   });
   await page.locator('.regenerate-btn').click();
   await expect(page.locator('#configModal')).toBeVisible();
-  await expect(page.locator('#config-tab-ai')).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('#config-tab-summary')).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('#config-pane-summary #geminiApiKey')).toBeFocused();
   expect(await dialogMessages()).toHaveLength(1);
   expect((await dialogMessages())[0]).toContain('regenerate the transcript');
   await capture('action-audio-missing-gemini-key');
@@ -957,6 +962,8 @@ test('injected fake ChatGPT plan with auto STT gates audio with an explicit back
   expect(await dialogMessages()).toHaveLength(2);
   expect((await dialogMessages())[0]).toContain('regenerate the transcript');
   expect((await dialogMessages())[1]).toMatch(/choose|select|transcription/i);
+  await expect(page.locator('#config-tab-transcription')).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('#transcriptionProvider')).toBeFocused();
   await capture('action-fake-plan-auto-stt-setup');
 });
 

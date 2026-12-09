@@ -507,7 +507,7 @@ describe('meetingsManagement.register', () => {
       '{"error":{"code":400,"message":"API key not valid. Please pass a valid API key.","status":"INVALID_ARGUMENT","details":[{"reason":"API_KEY_INVALID"}]}}',
     );
     assert.deepEqual(mod.describeJudgeFailure(invalidKey, 'gemini'), {
-      message: 'Gemini rejected the API key. Check it in Settings > AI connection.',
+      message: 'Gemini rejected the API key. Check it in Settings > Summary.',
       stop: true,
       expected: true,
     });

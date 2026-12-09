@@ -1,8 +1,8 @@
 // Which credentials the Settings window shows, and what each one is used for.
 //
-// Pure and renderer-shared (like configDiff.ts): the AI connection tab calls it
-// with the three provider choices so a credential is never hidden while a
-// different feature still depends on it -- e.g. a Gemini key that powers Gemini
+// Pure and renderer-shared (like configDiff.ts): Settings calls it with the
+// three provider choices so a credential is never hidden while a different
+// feature still depends on it -- e.g. a Gemini key that powers Gemini
 // Live or file transcription while summaries run on the ChatGPT plan. Not
 // shipped to npm.
 
@@ -71,6 +71,85 @@ export function credentialUsage(choices: ProviderChoices): CredentialUsage {
       break;
   }
   return usage;
+}
+
+export type Credential = keyof CredentialUsage;
+
+/** Where a credential can be shown: next to the feature that uses it. */
+export type CredentialSlot = 'summary' | 'transcription' | 'live';
+
+/** A later feature that uses a credential already shown in `home`. */
+export type CredentialReference = {
+  credential: Credential;
+  slot: CredentialSlot;
+  home: CredentialSlot;
+};
+
+export type CredentialPlacement = {
+  /** The slot that shows the credential's input, or null when nothing uses it. */
+  home: Record<Credential, CredentialSlot | null>;
+  /** Notes pointing later features at the input, in slot then credential order. */
+  references: CredentialReference[];
+};
+
+/** Settings order of the slots: Summary, then Recorded files, then Live captions. */
+export const CREDENTIAL_SLOTS: readonly CredentialSlot[] = ['summary', 'transcription', 'live'];
+
+/**
+ * Order of credentials inside one slot. Live Auto tries an OpenAI key before
+ * Gemini Live, so OpenAI comes first.
+ */
+export const CREDENTIALS: readonly Credential[] = ['openai', 'soniox', 'gemini', 'chatgpt'];
+
+/** Where a credential goes when it must be shown although nothing uses it. */
+export const CREDENTIAL_FALLBACK_SLOT: Record<Credential, CredentialSlot> = {
+  gemini: 'summary',
+  chatgpt: 'summary',
+  openai: 'transcription',
+  soniox: 'transcription',
+};
+
+function slotForUse(use: CredentialUse): CredentialSlot {
+  switch (use) {
+    case 'summaries':
+      return 'summary';
+    case 'transcription':
+      return 'transcription';
+    case 'live captions':
+    case 'live fallback':
+      return 'live';
+  }
+}
+
+/**
+ * Each credential's input is shown once, beside the first feature that uses
+ * it (summary, then recorded-file transcription, then live captions,
+ * including live fallback). Every later feature that uses it gets a reference
+ * note instead of a second input. Unused credentials have no home.
+ */
+export function credentialPlacement(choices: ProviderChoices): CredentialPlacement {
+  const usage = credentialUsage(choices);
+  const home = { gemini: null, chatgpt: null, openai: null, soniox: null } as Record<
+    Credential,
+    CredentialSlot | null
+  >;
+  const slotsByCredential = new Map<Credential, CredentialSlot[]>();
+  for (const credential of CREDENTIALS) {
+    const used = new Set(usage[credential].map(slotForUse));
+    const slots = CREDENTIAL_SLOTS.filter((slot) => used.has(slot));
+    slotsByCredential.set(credential, slots);
+    home[credential] = slots[0] ?? null;
+  }
+  const references: CredentialReference[] = [];
+  for (const slot of CREDENTIAL_SLOTS) {
+    for (const credential of CREDENTIALS) {
+      const slots = slotsByCredential.get(credential) ?? [];
+      if (slots[0] !== undefined && slots[0] !== slot && slots.includes(slot)) {
+        references.push({ credential, slot, home: slots[0] });
+      }
+    }
+  }
+  return { home, references };
 }
 
 /** Gemini and ChatGPT sections are shown only while something uses them. */

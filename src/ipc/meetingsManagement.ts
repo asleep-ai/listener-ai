@@ -741,7 +741,7 @@ export function describeJudgeFailure(
       message:
         provider === 'chatgpt'
           ? annotated.userMessage
-          : 'Gemini rejected the API key. Check it in Settings > AI connection.',
+          : 'Gemini rejected the API key. Check it in Settings > Summary.',
       stop: true,
       expected: true,
     };

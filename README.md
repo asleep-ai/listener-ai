@@ -156,9 +156,9 @@ CLI and desktop app share the same config file. Existing installs that already h
 
 #### Sign in with ChatGPT (ChatGPT Plus/Pro)
 
-1. In the desktop app, open Settings -> AI connection, choose **ChatGPT plan** as the summary provider, and select **Continue with ChatGPT**. From the CLI, run `listener chatgpt login`, then `listener config set aiProvider chatgpt` (signing in does not switch providers).
+1. In the desktop app, open Settings -> Summary, choose **ChatGPT plan** as the summary provider, and select **Continue with ChatGPT**. From the CLI, run `listener chatgpt login`, then `listener config set aiProvider chatgpt` (signing in does not switch providers).
 2. Complete the browser sign-in and allow plan usage.
-3. To transcribe recordings, choose a **Transcription service** under Settings -> Transcription and summary (Gemini, OpenAI API, or Soniox). The ChatGPT plan cannot transcribe audio, and `auto` refuses to pick a paid provider for you. Without one, ChatGPT still summarizes, regenerates reports, and answers questions about existing transcripts.
+3. To transcribe recordings, choose a **Transcription service** under Settings -> Transcription (Gemini, OpenAI API, or Soniox). The ChatGPT plan cannot transcribe audio, and `auto` refuses to pick a paid provider for you. Without one, ChatGPT still summarizes, regenerates reports, and answers questions about existing transcripts.
 
 What runs on your ChatGPT plan: summaries, transcript quality checks, report regeneration, and Ask Listener. These share your plan's usage limits with your other apps. Use **Manage usage** (https://chatgpt.com/settings/usage) to check them.
 
