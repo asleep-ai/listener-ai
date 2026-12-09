@@ -241,7 +241,26 @@ function createNoteItem(note: NoteListEntry): HTMLElement {
     });
     actions.append(download);
   }
-  actions.append(chevron);
+  // The same "More actions" menu as a recording row, with what applies to a
+  // note whose audio is not listed as its own row.
+  const revealBtn = createMenuItem('reveal-btn', 'Show in Finder');
+  revealBtn.addEventListener('click', (event) => {
+    event.stopPropagation();
+    void window.electronAPI.showInFinder(note.folderPath);
+  });
+  const deleteBtn = createMenuItem('delete-recording-btn', 'Delete…');
+  deleteBtn.addEventListener('click', (event) => {
+    event.stopPropagation();
+    void openDeleteRecordingDialog(
+      note.title,
+      () => window.electronAPI.deleteNote(note.folderPath),
+      DELETE_NOTE_BODY,
+    );
+  });
+  const [menuTrigger, menu] = createMoreActionsMenu(note.title, [revealBtn, deleteBtn]);
+  // The trigger sits inside the row, whose click opens the transcript.
+  menuTrigger.addEventListener('click', (event) => event.stopPropagation());
+  actions.append(menuTrigger, menu, chevron);
   item.append(status, info, actions);
   let opening = false;
   const open = async () => {
@@ -469,7 +488,9 @@ export async function createRecordingItem(recording: Recording): Promise<HTMLEle
   const deleteBtn = item.querySelector('.delete-recording-btn') as HTMLButtonElement | null;
   if (deleteBtn) {
     deleteBtn.addEventListener('click', () => {
-      void openDeleteRecordingDialog(recording.path, recording.title);
+      void openDeleteRecordingDialog(recording.title, () =>
+        window.electronAPI.deleteMeeting(recording.path),
+      );
     });
   }
 
@@ -485,7 +506,16 @@ export async function createRecordingItem(recording: Recording): Promise<HTMLEle
 // <dialog> pattern -- ESC + Cancel + close button all settle the in-flight
 // promise as `cancelled`, and successful delete dismisses the modal then
 // settles as `confirmed`. Mirrors the other modal lifecycle in this file.
-async function openDeleteRecordingDialog(audioFilePath: string, title: string): Promise<void> {
+const DELETE_RECORDING_BODY =
+  'This permanently removes the audio file, transcript, and notes. If Google Drive sync is on, the deletion will also be propagated to your other devices.';
+const DELETE_NOTE_BODY =
+  'This permanently removes the transcript and notes, and the audio on this device unless another note uses it. If Google Drive sync is on, the deletion will also be propagated to your other devices.';
+
+async function openDeleteRecordingDialog(
+  title: string,
+  remove: () => Promise<{ success: true } | { success: false; error: string }>,
+  body = DELETE_RECORDING_BODY,
+): Promise<void> {
   const modal = document.getElementById('deleteRecordingModal') as HTMLDialogElement | null;
   if (!modal) return;
   // Re-entry guard: don't open a second modal over the first.
@@ -499,6 +529,8 @@ async function openDeleteRecordingDialog(audioFilePath: string, title: string): 
   if (!cancelBtn || !confirmBtn) return;
 
   if (targetEl) targetEl.textContent = title;
+  const bodyEl = document.getElementById('deleteRecordingBody');
+  if (bodyEl) bodyEl.textContent = body;
   if (statusEl) statusEl.textContent = '';
   confirmBtn.disabled = false;
 
@@ -523,7 +555,7 @@ async function openDeleteRecordingDialog(audioFilePath: string, title: string): 
     confirmBtn.disabled = true;
     if (statusEl) statusEl.textContent = 'Deleting…';
     try {
-      const result = await window.electronAPI.deleteMeeting(audioFilePath);
+      const result = await remove();
       if (result.success) {
         close();
         // The main process broadcasts `recordings-changed` after a
