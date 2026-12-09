@@ -360,6 +360,19 @@ describe('meetingsManagement.register', () => {
       assert.equal(fs.existsSync(busyNote), true);
       assert.equal(fs.existsSync(busy), true);
 
+      // A "Download audio" restore of the note still running keeps it.
+      const { backgroundOperations } =
+        require('./backgroundOperations') as typeof import('./backgroundOperations');
+      let finishRestore = () => {};
+      const restore = backgroundOperations.run(
+        'local-audio-restore',
+        cloudNote,
+        () => new Promise<void>((resolve) => (finishRestore = resolve)),
+      );
+      assert.match((await remove(cloudNote)).error ?? '', /in use/);
+      finishRestore();
+      await restore;
+
       // Audio only in Drive: the note goes, nothing else to remove.
       assert.equal((await remove(cloudNote)).success, true);
       assert.equal(fs.existsSync(cloudNote), false);

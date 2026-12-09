@@ -20,6 +20,7 @@ import { liveReadLeases, withAudioReadLease } from '../services/localAudioStorag
 import { metadataService } from '../services/metadataService';
 import { withNoteOperation } from '../noteOperationQueue';
 import { type TranscriptionJobHandle, pathKeys, transcriptionJobs } from '../transcriptionJobs';
+import { backgroundOperations, operationTarget } from './backgroundOperations';
 import { notCloudAudio } from './transcription';
 import type { IpcContext } from './types';
 
@@ -496,6 +497,21 @@ function isAudioBusy(ctx: IpcContext, audioFilePath: string): boolean {
   return liveReadLeases(app.getPath('userData'), resolved) > 0;
 }
 
+// A "Download audio" restore of this note or its recording still running:
+// deleting now would let it place an orphan recording afterwards.
+function isRestoring(folderPath: string, audio: string | undefined): boolean {
+  const targets = new Set([
+    operationTarget(folderPath),
+    ...(audio ? [operationTarget(audio)] : []),
+  ]);
+  return backgroundOperations
+    .snapshot()
+    .operations.some(
+      (op) =>
+        op.kind === 'local-audio-restore' && op.status === 'running' && targets.has(op.target),
+    );
+}
+
 /** A note's `meta.audioFile` when it is the app's recording (a direct child of recordings/). */
 function noteRecording(folderPath: string, recordingsDir: string): string | undefined {
   try {
@@ -538,7 +554,7 @@ async function deleteNote(ctx: IpcContext, folderPath: unknown): Promise<DeleteR
         return { success: false, error: 'This note no longer exists.' };
       }
       const audio = noteRecording(resolved, recordingsDir);
-      if (audio && isAudioBusy(ctx, audio)) {
+      if ((audio && isAudioBusy(ctx, audio)) || isRestoring(resolved, audio)) {
         return {
           success: false,
           error: 'This recording is in use. Try again when it finishes.',
