@@ -1643,7 +1643,7 @@ describe('GeminiService Soniox batch backend', () => {
   it('selects a whole-file backend with no prompt or temperature surface', () => {
     const backend = makeSonioxService({ sonioxApiKey: 'soniox-key' }).sttBackend;
     assert.equal(backend.id, 'soniox');
-    assert.equal(backend.modelId, 'stt-async-v5');
+    assert.equal(backend.modelId, 'stt-async-v6');
     assert.equal(backend.maxSegmentSeconds, 18_000);
     assert.equal(backend.supportsPrompt, false);
     assert.equal(backend.supportsTemperature, false);
@@ -1736,7 +1736,7 @@ describe('GeminiService Soniox batch backend', () => {
     const budgets: Array<number | undefined> = [];
     service.transcribeWithSoniox = async (params) => {
       budgets.push(params.maxPollWaitMs);
-      return { text: '참가자1: 안녕하세요.', modelId: 'stt-async-v5' };
+      return { text: '참가자1: 안녕하세요.', modelId: 'stt-async-v6' };
     };
 
     // A snippet: a wedged job must fail inside the cadence of the caption
@@ -1791,7 +1791,7 @@ describe('GeminiService Soniox batch backend', () => {
     // ffprobe number the caller passed (10s).
     assert.deepEqual(
       session.snapshot().breakdown.map(({ modelId, kind, usage }) => ({ modelId, kind, usage })),
-      [{ modelId: 'stt-async-v5', kind: 'transcription', usage: { audioSeconds: 12 } }],
+      [{ modelId: 'stt-async-v6', kind: 'transcription', usage: { audioSeconds: 12 } }],
     );
     const create = requests.find((req) => req.url.endsWith('/v1/transcriptions'));
     assert.ok(create, 'expected a transcription-create request');

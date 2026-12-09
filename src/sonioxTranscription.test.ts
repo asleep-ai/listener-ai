@@ -274,7 +274,7 @@ describe('transcribeSonioxAudio', () => {
       statuses: [
         { status: 'queued' },
         { status: 'processing' },
-        { status: 'completed', audio_duration_ms: 61_000, model: 'stt-async-v5' },
+        { status: 'completed', audio_duration_ms: 61_000, model: 'stt-async-v6' },
       ],
       transcript: {
         tokens: [
@@ -288,7 +288,7 @@ describe('transcribeSonioxAudio', () => {
 
     assert.equal(result.text, '참가자1: 안녕하세요\n\n참가자2: 네');
     assert.equal(result.audioDurationMs, 61_000);
-    assert.equal(result.modelId, 'stt-async-v5');
+    assert.equal(result.modelId, 'stt-async-v6');
     assert.deepEqual(steps(calls), [
       'POST /v1/files',
       'POST /v1/transcriptions',
@@ -338,7 +338,7 @@ describe('transcribeSonioxAudio', () => {
     const { impl } = scriptFetch({
       statuses: [{ status: 'completed', model: 'stt-async-v6' }],
     });
-    const result = await run(impl, { model: 'stt-async-v5' });
+    const result = await run(impl, { model: 'stt-async-v6' });
     assert.equal(result.modelId, 'stt-async-v6');
   });
 
@@ -348,7 +348,7 @@ describe('transcribeSonioxAudio', () => {
     const create = calls.find((call) => call.url.endsWith('/v1/transcriptions'));
     assert.ok(create);
     assert.deepEqual(create.body, {
-      model: 'stt-async-v5',
+      model: 'stt-async-v6',
       file_id: FILE_ID,
       language_hints: ['ko', 'en'],
       enable_speaker_diarization: true,
