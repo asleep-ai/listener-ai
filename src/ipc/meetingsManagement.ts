@@ -9,10 +9,12 @@ import { withMeetingLock } from '../meetingLock';
 import { META_JSON, formatTimestamp, sanitizeForPath, saveTranscription } from '../outputService';
 import { reportError } from '../sentry';
 import { concatAudioFiles } from '../services/audioConcatService';
-import { withAudioReadLease } from '../services/localAudioStorage';
+import { liveReadLeases, withAudioReadLease } from '../services/localAudioStorage';
 import { metadataService } from '../services/metadataService';
 import {
   CLEANUP_THRESHOLD_SECONDS,
+  type EvaluateCleanupOptions,
+  evaluateCleanupCandidate,
   findCleanupCandidates,
   parseFfmpegDuration,
 } from '../sessionCleanup';
@@ -52,26 +54,13 @@ export function register(ctx: IpcContext): void {
   });
 
   // Recordings that are too short, or whose transcription came back empty,
-  // for the "Clean up" dialog. Recordings in progress or used by a running
-  // transcription/merge job are never offered.
+  // for the "Clean up" dialog. Recordings in use (capture, header remux,
+  // running transcription/merge jobs, read leases) are never offered.
   ipcMain.handle('find-cleanup-candidates', async (_, thresholdSeconds: unknown) => {
     try {
-      const threshold =
-        typeof thresholdSeconds === 'number' &&
-        Number.isFinite(thresholdSeconds) &&
-        thresholdSeconds > 0
-          ? thresholdSeconds
-          : CLEANUP_THRESHOLD_SECONDS[0];
-      const ffmpegPath = await ctx.ffmpegManager.ensureFFmpeg().catch(() => null);
       const candidates = await findCleanupCandidates({
         recordingsDir: path.join(app.getPath('userData'), 'recordings'),
-        thresholdSeconds: threshold,
-        readSidecar: (audioPath) => metadataService.getMetadata(audioPath),
-        probeDuration: ffmpegPath
-          ? (audioPath) => probeHeaderDuration(ffmpegPath, audioPath)
-          : undefined,
-        isBusy: (audioPath) => isBusyRecording(ctx, audioPath),
-        isContainedTranscriptionPath: (p): p is string => ctx.isContainedTranscriptionPath(p),
+        ...(await cleanupOptions(ctx, thresholdSeconds)),
       });
       return { success: true as const, candidates };
     } catch (error) {
@@ -83,40 +72,51 @@ export function register(ctx: IpcContext): void {
     }
   });
 
-  // Deletes several recordings with the same checks as delete-meeting, then
-  // refreshes the list and starts one Drive sync for the whole batch.
-  ipcMain.handle('delete-meetings', async (_, audioFilePaths: unknown) => {
-    if (!Array.isArray(audioFilePaths)) {
-      return { success: false as const, error: 'Invalid audio file paths' };
-    }
-    const deleted: string[] = [];
-    const failed: Array<{ path: string; error: string }> = [];
-    for (const audioFilePath of audioFilePaths) {
-      try {
-        if (typeof audioFilePath === 'string' && isBusyRecording(ctx, audioFilePath)) {
-          failed.push({
-            path: audioFilePath,
-            error: 'This recording is in use. Try again when it finishes.',
-          });
-          continue;
-        }
-        const result = await deleteMeetingFiles(ctx, audioFilePath);
-        if (result.success) deleted.push(audioFilePath);
-        else failed.push({ path: String(audioFilePath), error: result.error });
-      } catch (error) {
-        reportError(error, { operation: 'meeting.delete', severity: 'warning' });
-        failed.push({
-          path: String(audioFilePath),
-          error: error instanceof Error ? error.message : String(error),
-        });
+  // Deletes the recordings the user selected in the Clean up dialog. Each one
+  // is evaluated again with the same threshold first, so a recording that was
+  // regenerated, started being used, or otherwise stopped qualifying since
+  // the list was shown is kept. Then the delete-meeting checks apply; one
+  // list refresh and one Drive sync cover the whole batch.
+  ipcMain.handle(
+    'delete-cleanup-candidates',
+    async (_, audioFilePaths: unknown, thresholdSeconds: unknown) => {
+      if (!Array.isArray(audioFilePaths)) {
+        return { success: false as const, error: 'Invalid audio file paths' };
       }
-    }
-    if (deleted.length > 0) {
-      notifyRecordingsChanged(ctx);
-      ctx.maybeAutoSync();
-    }
-    return { success: true as const, deleted, failed };
-  });
+      const options = await cleanupOptions(ctx, thresholdSeconds);
+      const deleted: string[] = [];
+      const failed: Array<{ path: string; error: string }> = [];
+      for (const audioFilePath of audioFilePaths) {
+        try {
+          if (typeof audioFilePath !== 'string') {
+            failed.push({ path: String(audioFilePath), error: 'Invalid audio file path' });
+            continue;
+          }
+          if (!(await evaluateCleanupCandidate(path.resolve(audioFilePath), options))) {
+            failed.push({
+              path: audioFilePath,
+              error: 'Kept: it is in use or no longer short or empty.',
+            });
+            continue;
+          }
+          const result = await deleteMeetingFiles(ctx, audioFilePath);
+          if (result.success) deleted.push(audioFilePath);
+          else failed.push({ path: audioFilePath, error: result.error });
+        } catch (error) {
+          reportError(error, { operation: 'meeting.delete', severity: 'warning' });
+          failed.push({
+            path: String(audioFilePath),
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
+      }
+      if (deleted.length > 0) {
+        notifyRecordingsChanged(ctx);
+        ctx.maybeAutoSync();
+      }
+      return { success: true as const, deleted, failed };
+    },
+  );
 
   ipcMain.handle('export-recording-m4a', async (_, srcPath: string) => {
     try {
@@ -477,17 +477,45 @@ function notifyRecordingsChanged(ctx: IpcContext): void {
   }
 }
 
-// The recording still being written, or one a running transcription or merge
-// job reads.
+// The recording still being written, or one something else reads: a header
+// remux, a running transcription or merge job (including merge sources), or
+// an audio read lease (M4A export, CLI transcription).
 function isBusyRecording(ctx: IpcContext, audioFilePath: string): boolean {
   const resolved = path.resolve(audioFilePath);
   const activePath = ctx.getActiveRecordingPath();
-  if (activePath && pathKeys(activePath).some((key) => pathKeys(resolved).includes(key)))
+  if (activePath && pathKeys(activePath).some((key) => pathKeys(resolved).includes(key))) {
     return true;
-  return (
-    transcriptionJobs.findActive(resolved, 'transcribe') !== undefined ||
-    transcriptionJobs.findActive(resolved, 'merge') !== undefined
-  );
+  }
+  if (ctx.isAudioInUse?.(resolved)) return true;
+  if (
+    transcriptionJobs.findActive(resolved, 'transcribe') ||
+    transcriptionJobs.findActive(resolved, 'merge')
+  ) {
+    return true;
+  }
+  return liveReadLeases(app.getPath('userData'), resolved) > 0;
+}
+
+async function cleanupOptions(
+  ctx: IpcContext,
+  thresholdSeconds: unknown,
+): Promise<EvaluateCleanupOptions> {
+  const threshold =
+    typeof thresholdSeconds === 'number' &&
+    Number.isFinite(thresholdSeconds) &&
+    thresholdSeconds > 0
+      ? thresholdSeconds
+      : CLEANUP_THRESHOLD_SECONDS[0];
+  const ffmpegPath = await ctx.ffmpegManager.ensureFFmpeg().catch(() => null);
+  return {
+    thresholdSeconds: threshold,
+    readSidecar: (audioPath) => metadataService.getMetadata(audioPath),
+    probeDuration: ffmpegPath
+      ? (audioPath) => probeHeaderDuration(ffmpegPath, audioPath)
+      : undefined,
+    isBusy: (audioPath) => isBusyRecording(ctx, audioPath),
+    isContainedTranscriptionPath: (p): p is string => ctx.isContainedTranscriptionPath(p),
+  };
 }
 
 // Reads only the container header (no decode), so it returns in milliseconds

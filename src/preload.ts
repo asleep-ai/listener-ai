@@ -440,13 +440,15 @@ const api = {
     { success: true; candidates: CleanupCandidate[] } | { success: false; error: string }
   > => invoke('find-cleanup-candidates', thresholdSeconds),
 
-  // Batch form of deleteMeeting: one list refresh and one Drive sync.
-  deleteMeetings: (
+  // Deletes Clean up selections that still qualify at this threshold; one
+  // list refresh and one Drive sync for the batch.
+  deleteCleanupCandidates: (
     audioFilePaths: string[],
+    thresholdSeconds: number,
   ): Promise<
     | { success: true; deleted: string[]; failed: Array<{ path: string; error: string }> }
     | { success: false; error: string }
-  > => invoke('delete-meetings', audioFilePaths),
+  > => invoke('delete-cleanup-candidates', audioFilePaths, thresholdSeconds),
 
   // Merge multiple recordings into a single re-transcribed note
   mergeRecordings: (opts: {

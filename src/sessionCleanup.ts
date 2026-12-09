@@ -20,16 +20,19 @@ export interface CleanupCandidate {
   durationSeconds?: number;
   durationEstimated?: boolean;
   reasons: CleanupReason[];
-  /** The recording carries flagged notes; offered unselected. */
+  /** The recording carries flagged notes. */
   hasNotes: boolean;
+  /** Offered selected: no flagged notes, and not judged short from size alone. */
+  preselected: boolean;
 }
 
 /** Threshold choices the dialog offers; the first is the default. */
 export const CLEANUP_THRESHOLD_SECONDS = [60, 30, 120, 300] as const;
 
-// The app records Opus/WebM at 64 kbps (8000 bytes per second). Used only
-// when a file has no Duration in its header (ffmpeg missing, or a recording
-// whose header remux never ran). Other formats are never estimated.
+// The app records Opus/WebM at 64 kbps (8000 bytes per second). Used when a
+// file has no Duration in its header (ffmpeg missing, or a recording whose
+// header remux never ran), and to skip probing files that are clearly long.
+// Other formats are never estimated.
 export const OPUS_BYTES_PER_SECOND = 8000;
 const ESTIMATED_EXTENSIONS = new Set(['.webm', '.opus', '.ogg']);
 
@@ -95,6 +98,84 @@ function folderHasNotes(folderPath: string): boolean {
   }
 }
 
+export type EvaluateCleanupOptions = Omit<FindCleanupOptions, 'recordingsDir'>;
+
+/**
+ * Evaluates one recording; undefined when it is busy, missing, not a
+ * recording, or neither short nor empty. The scan and the batch delete both
+ * use this, so a delete re-checks what the list showed.
+ */
+export async function evaluateCleanupCandidate(
+  filePath: string,
+  opts: EvaluateCleanupOptions,
+): Promise<CleanupCandidate | undefined> {
+  const file = path.basename(filePath);
+  // Dotfiles include an interrupted header remux's temp copy.
+  if (file.startsWith('.') || isTranscriptionTempFile(file)) return undefined;
+  const ext = path.extname(file);
+  if (!isSupportedAudioExtension(ext)) return undefined;
+  if (opts.isBusy(filePath)) return undefined;
+  let stats: fs.Stats;
+  try {
+    stats = fs.statSync(filePath);
+  } catch {
+    return undefined;
+  }
+  if (!stats.isFile()) return undefined;
+
+  // Quiet speech compresses well below 64 kbps, so the size estimate tends
+  // to understate the length. An estimate at or above the threshold is
+  // therefore long enough and skips the probe; only possibly-short files pay
+  // for an ffmpeg spawn.
+  const estimate = estimateDurationSeconds(stats.size, ext);
+  let durationSeconds =
+    stats.size === 0
+      ? 0
+      : estimate !== undefined && estimate >= opts.thresholdSeconds
+        ? undefined
+        : await opts.probeDuration?.(filePath);
+  let durationEstimated = false;
+  if (durationSeconds === undefined) {
+    durationSeconds = estimate;
+    durationEstimated = durationSeconds !== undefined;
+  }
+
+  const sidecar = await opts.readSidecar(filePath).catch(() => null);
+  const folder = opts.isContainedTranscriptionPath(sidecar?.transcriptionPath)
+    ? sidecar!.transcriptionPath
+    : undefined;
+  const folderTranscript = folder !== undefined ? readTranscript(folder) : undefined;
+  // A note folder that is gone (deleted, or not synced yet) says nothing
+  // about the transcript, so it never counts as empty on its own.
+  const transcribed = folderTranscript !== undefined || typeof sidecar?.transcript === 'string';
+  const transcriptText = folderTranscript ?? sidecar?.transcript;
+
+  const reasons = classifyCleanup(
+    { durationSeconds, transcribed, transcriptText },
+    opts.thresholdSeconds,
+  );
+  if (reasons.length === 0) return undefined;
+
+  const hasNotes =
+    (sidecar?.liveNotes?.length ?? 0) > 0 || (folder !== undefined && folderHasNotes(folder));
+  // Selected up front only on firm evidence: a header length or an empty
+  // transcript. A length guessed from size alone may be a quiet long meeting.
+  const preselected = !hasNotes && !(durationEstimated && !reasons.includes('empty-transcript'));
+  const parts = path.basename(file, ext).split('_');
+  parts.pop();
+  return {
+    path: filePath,
+    title: parts.join('_') || 'Untitled',
+    createdAt: stats.birthtime.toISOString(),
+    size: stats.size,
+    ...(durationSeconds !== undefined ? { durationSeconds } : {}),
+    ...(durationEstimated ? { durationEstimated } : {}),
+    reasons,
+    hasNotes,
+    preselected,
+  };
+}
+
 export async function findCleanupCandidates(opts: FindCleanupOptions): Promise<CleanupCandidate[]> {
   let files: string[];
   try {
@@ -104,65 +185,8 @@ export async function findCleanupCandidates(opts: FindCleanupOptions): Promise<C
   }
   const candidates: CleanupCandidate[] = [];
   for (const file of files) {
-    if (isTranscriptionTempFile(file)) continue;
-    const ext = path.extname(file);
-    if (!isSupportedAudioExtension(ext)) continue;
-    const filePath = path.join(opts.recordingsDir, file);
-    if (opts.isBusy(filePath)) continue;
-    let stats: fs.Stats;
-    try {
-      stats = fs.statSync(filePath);
-    } catch {
-      continue;
-    }
-    if (!stats.isFile()) continue;
-
-    // Opus VBR rarely stays under its nominal rate for long, so an estimate
-    // at or above the threshold means the recording is long enough and the
-    // probe is skipped; only possibly-short files pay for an ffmpeg spawn.
-    const estimate = estimateDurationSeconds(stats.size, ext);
-    let durationSeconds =
-      stats.size === 0
-        ? 0
-        : estimate !== undefined && estimate >= opts.thresholdSeconds
-          ? undefined
-          : await opts.probeDuration?.(filePath);
-    let durationEstimated = false;
-    if (durationSeconds === undefined) {
-      durationSeconds = estimate;
-      durationEstimated = durationSeconds !== undefined;
-    }
-
-    const sidecar = await opts.readSidecar(filePath).catch(() => null);
-    const folder = opts.isContainedTranscriptionPath(sidecar?.transcriptionPath)
-      ? sidecar!.transcriptionPath
-      : undefined;
-    const folderTranscript = folder !== undefined ? readTranscript(folder) : undefined;
-    // A note folder that is gone (deleted, or not synced yet) says nothing
-    // about the transcript, so it never counts as empty on its own.
-    const transcribed = folderTranscript !== undefined || typeof sidecar?.transcript === 'string';
-    const transcriptText = folderTranscript ?? sidecar?.transcript;
-
-    const reasons = classifyCleanup(
-      { durationSeconds, transcribed, transcriptText },
-      opts.thresholdSeconds,
-    );
-    if (reasons.length === 0) continue;
-
-    const nameWithoutExt = path.basename(file, ext);
-    const parts = nameWithoutExt.split('_');
-    parts.pop();
-    candidates.push({
-      path: filePath,
-      title: parts.join('_') || 'Untitled',
-      createdAt: stats.birthtime.toISOString(),
-      size: stats.size,
-      ...(durationSeconds !== undefined ? { durationSeconds } : {}),
-      ...(durationEstimated ? { durationEstimated } : {}),
-      reasons,
-      hasNotes:
-        (sidecar?.liveNotes?.length ?? 0) > 0 || (folder !== undefined && folderHasNotes(folder)),
-    });
+    const candidate = await evaluateCleanupCandidate(path.join(opts.recordingsDir, file), opts);
+    if (candidate) candidates.push(candidate);
   }
   candidates.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   return candidates;

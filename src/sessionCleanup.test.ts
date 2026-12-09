@@ -90,6 +90,8 @@ describe('findCleanupCandidates', () => {
       const flagged = write('Flagged_2026-01-05T00-00-00-000Z.webm', OPUS_BYTES_PER_SECOND * 3);
       const imported = write('Imported_2026-01-06T00-00-00-000Z.mp3', 10);
       write('Skip_2026-01-07T00-00-00-000Z.txt', 10);
+      // An interrupted header remux leaves a dot-prefixed temp copy.
+      write('.remux-Untitled_Meeting_2026-01-08T00-00-00-000Z.webm', 10);
       const silentFolder = note('silent-note', '\n');
       const flaggedFolder = note('flagged-note', 'Hello there', [
         { offsetMs: 1000, text: 'keep this' },
@@ -115,6 +117,12 @@ describe('findCleanupCandidates', () => {
       assert.deepEqual(byPath.get(silent)!.reasons, ['empty-transcript']);
       assert.equal(byPath.get(flagged)!.hasNotes, true);
       assert.equal(byPath.get(tiny)!.hasNotes, false);
+      // Selected up front only on firm evidence: a length guessed from size
+      // alone (tiny) or flagged notes start unselected; an empty transcript is
+      // selected.
+      assert.equal(byPath.get(tiny)!.preselected, false);
+      assert.equal(byPath.get(flagged)!.preselected, false);
+      assert.equal(byPath.get(silent)!.preselected, true);
       assert.equal(byPath.has(long), false);
       // An mp3 has no size estimate and no probe here, so its length is unknown.
       assert.equal(byPath.has(imported), false);
@@ -152,6 +160,7 @@ describe('findCleanupCandidates', () => {
         candidates.map((c) => [c.path, c.durationSeconds, c.durationEstimated]),
         [[shortMp3, 20, undefined]],
       );
+      assert.equal(candidates[0].preselected, true);
       assert.equal(probed.includes(big), false);
     } finally {
       rmDir(root);

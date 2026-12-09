@@ -24,6 +24,9 @@ function describeCandidate(candidate: CleanupCandidate): string {
   if (candidate.durationSeconds !== undefined) {
     parts.push(formatDuration(candidate.durationSeconds, candidate.durationEstimated === true));
   }
+  if (candidate.durationEstimated && !candidate.reasons.includes('empty-transcript')) {
+    parts.push('Length estimated from file size');
+  }
   if (candidate.reasons.includes('empty-transcript')) parts.push('Empty transcript');
   if (candidate.hasNotes) parts.push('Has flagged notes');
   return parts.join(' · ');
@@ -62,6 +65,8 @@ async function openCleanupDialog(): Promise<void> {
   let candidates: CleanupCandidate[] = [];
   let loadToken = 0;
   let deleting = false;
+  // Threshold the shown list was built with; main re-checks against it.
+  let shownThreshold = Number(threshold.value);
 
   const checkboxes = (): HTMLInputElement[] =>
     Array.from(list.querySelectorAll<HTMLInputElement>('input[type="checkbox"]'));
@@ -81,7 +86,12 @@ async function openCleanupDialog(): Promise<void> {
     selectAll.disabled = boxes.length === 0 || deleting;
     selectAll.checked = boxes.length > 0 && count === boxes.length;
     selectAll.indeterminate = count > 0 && count < boxes.length;
-    confirmBtn.disabled = count === 0 || deleting;
+    threshold.disabled = deleting;
+    for (const box of boxes) box.disabled = deleting;
+    // Stays enabled while deleting so keyboard focus is not dropped;
+    // onConfirm ignores repeat presses.
+    confirmBtn.disabled = count === 0 && !deleting;
+    confirmBtn.setAttribute('aria-disabled', String(deleting));
     confirmBtn.textContent = count > 0 ? `Delete ${count}` : 'Delete';
   };
 
@@ -106,7 +116,7 @@ async function openCleanupDialog(): Promise<void> {
       const box = document.createElement('input');
       box.type = 'checkbox';
       box.value = candidate.path;
-      box.checked = !candidate.hasNotes;
+      box.checked = candidate.preselected;
       box.addEventListener('change', updateSelectionState);
       const info = document.createElement('div');
       info.className = 'merge-list-item-info';
@@ -126,11 +136,12 @@ async function openCleanupDialog(): Promise<void> {
 
   const load = async (): Promise<void> => {
     const token = ++loadToken;
+    const requested = Number(threshold.value);
     showEmpty('Looking for short or empty recordings…');
     updateSelectionState();
     setStatus('');
     try {
-      const result = await window.electronAPI.findCleanupCandidates(Number(threshold.value));
+      const result = await window.electronAPI.findCleanupCandidates(requested);
       if (token !== loadToken || !modal.open) return;
       if (!result.success) {
         candidates = [];
@@ -140,6 +151,7 @@ async function openCleanupDialog(): Promise<void> {
         return;
       }
       candidates = result.candidates;
+      shownThreshold = requested;
       render();
       setStatus(
         candidates.length === 0
@@ -147,7 +159,7 @@ async function openCleanupDialog(): Promise<void> {
           : `${candidates.length} recording${candidates.length === 1 ? '' : 's'} found.`,
       );
     } catch (err) {
-      if (token !== loadToken) return;
+      if (token !== loadToken || !modal.open) return;
       showEmpty('Could not check recordings.');
       setStatus(err instanceof Error ? err.message : String(err), true);
     }
@@ -164,12 +176,12 @@ async function openCleanupDialog(): Promise<void> {
 
   const onConfirm = async (): Promise<void> => {
     const paths = selectedPaths();
-    if (paths.length === 0) return;
+    if (deleting || paths.length === 0) return;
     deleting = true;
     updateSelectionState();
     setStatus(`Deleting ${paths.length}…`);
     try {
-      const result = await window.electronAPI.deleteMeetings(paths);
+      const result = await window.electronAPI.deleteCleanupCandidates(paths, shownThreshold);
       deleting = false;
       if (!result.success) {
         setStatus(result.error, true);
@@ -205,6 +217,9 @@ async function openCleanupDialog(): Promise<void> {
     modal.removeEventListener('cancel', onEscape);
   };
   function close(): void {
+    // The dialog stays until a running delete reports back, so its outcome
+    // is always shown.
+    if (deleting) return;
     cleanup();
     if (modal!.open) modal!.close();
   }

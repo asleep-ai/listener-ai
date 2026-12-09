@@ -263,7 +263,10 @@ test('Clean up deletes short and empty recordings the user selected', async () =
     await expect(dialog).toHaveJSProperty('open', true);
     const boxes = dialog.getByRole('checkbox', { name: /Tap|Silent|Flagged|Weekly/ });
     await expect(boxes).toHaveCount(3);
-    await expect(dialog.getByRole('checkbox', { name: /Tap/ })).toBeChecked();
+    // A length guessed from size alone starts unselected; an empty
+    // transcript is firm evidence and starts selected.
+    const tap = dialog.getByRole('checkbox', { name: /Tap.*Length estimated from file size/ });
+    await expect(tap).not.toBeChecked();
     await expect(dialog.getByRole('checkbox', { name: /Silent.*Empty transcript/ })).toBeChecked();
     // Flagged notes start unselected.
     await expect(dialog.getByRole('checkbox', { name: /Flagged.*Has flagged notes/ })).not.toBeChecked();
@@ -275,9 +278,10 @@ test('Clean up deletes short and empty recordings the user selected', async () =
     // A shorter threshold drops the 45 s recording but keeps the 3 s one.
     await page.locator('#cleanupThreshold').selectOption('30');
     await expect(boxes).toHaveCount(2);
-    await expect(dialog.getByRole('checkbox', { name: /Tap/ })).toBeChecked();
     await page.locator('#cleanupThreshold').selectOption('60');
     await expect(boxes).toHaveCount(3);
+    await expect(page.locator('#cleanupConfirm')).toHaveText('Delete 1');
+    await tap.check();
 
     await expect(page.locator('#cleanupConfirm')).toHaveText('Delete 2');
     await page.locator('#cleanupConfirm').click();

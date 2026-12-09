@@ -91,8 +91,8 @@ describe('meetingsManagement.register', () => {
     assert.ok(registerFn, 'register should be importable');
     registerFn!(makeCtx());
     assert.deepEqual([...handlers.keys()].sort(), [
+      'delete-cleanup-candidates',
       'delete-meeting',
-      'delete-meetings',
       'export-recording-m4a',
       'find-cleanup-candidates',
       'merge-recordings',
@@ -310,7 +310,7 @@ describe('meetingsManagement.register', () => {
   // Deleting the row of the recording still being written loses the
   // recording; its transcription then hits ENOENT (a reachable cause
   // consistent with LISTENER-AI-Q's breadcrumbs).
-  it('cleanup lists short recordings and batch-deletes them, never the active one', async () => {
+  it('cleanup lists short recordings and deletes only those that still qualify', async () => {
     userData = makeTempDir('cleanup-batch');
     try {
       const recordings = path.join(userData, 'recordings');
@@ -318,10 +318,14 @@ describe('meetingsManagement.register', () => {
       const active = path.join(recordings, 'Untitled_Meeting_2026-10-29T12-32-34-850Z.webm');
       const short = path.join(recordings, 'Untitled_Meeting_2026-10-29T11-58-37-967Z.webm');
       const long = path.join(recordings, 'Weekly_2026-10-28T09-00-00-000Z.webm');
+      // A merge source: only isAudioInUse knows about it.
+      const mergeSource = path.join(recordings, 'Part_2026-10-27T09-00-00-000Z.webm');
       fs.writeFileSync(active, Buffer.alloc(16, 1));
       fs.writeFileSync(short, Buffer.alloc(16, 1));
       fs.writeFileSync(long, Buffer.alloc(8000 * 600, 1));
+      fs.writeFileSync(mergeSource, Buffer.alloc(16, 1));
       const ctx = makeCtx(active);
+      ctx.isAudioInUse = (p) => p === mergeSource;
       ctx.ffmpegManager = {
         ensureFFmpeg: async () => null,
       } as unknown as IpcContext['ffmpegManager'];
@@ -343,7 +347,11 @@ describe('meetingsManagement.register', () => {
 
       const outside = path.join(userData, 'elsewhere.webm');
       fs.writeFileSync(outside, 'x');
-      const result = (await handlers.get('delete-meetings')!({}, [short, active, outside])) as {
+      const result = (await handlers.get('delete-cleanup-candidates')!(
+        {},
+        [short, active, outside, long, mergeSource],
+        60,
+      )) as {
         success: boolean;
         deleted: string[];
         failed: Array<{ path: string; error: string }>;
@@ -352,15 +360,20 @@ describe('meetingsManagement.register', () => {
       assert.deepEqual(result.deleted, [short]);
       assert.deepEqual(
         result.failed.map((f) => f.path),
-        [active, outside],
+        [active, outside, long, mergeSource],
       );
       assert.equal(fs.existsSync(short), false);
       assert.equal(fs.existsSync(active), true);
       assert.equal(fs.existsSync(outside), true);
       assert.equal(fs.existsSync(long), true);
+      assert.equal(fs.existsSync(mergeSource), true);
       assert.equal(syncs, 1);
 
-      const invalid = (await handlers.get('delete-meetings')!({}, 'not-an-array')) as {
+      const invalid = (await handlers.get('delete-cleanup-candidates')!(
+        {},
+        'not-an-array',
+        60,
+      )) as {
         success: boolean;
       };
       assert.equal(invalid.success, false);
