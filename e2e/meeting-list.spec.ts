@@ -343,7 +343,8 @@ test('Clean up checks notes with AI and deletes each one on its own', async () =
     expect(existsSync(weeklyNote)).toBe(true);
     await expect
       .poll(() => page.evaluate(() => document.activeElement?.getAttribute('aria-label') ?? ''))
-      .toMatch(/^Delete Silent/);
+      // Row order follows file times, which differ across platforms.
+      .toMatch(/^Delete (Silent|Tap)/);
 
     await dialog.getByRole('button', { name: /^Delete Silent/ }).press('Enter');
     await expect(deletes).toHaveCount(1);

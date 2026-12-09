@@ -427,6 +427,28 @@ describe('meetingsManagement.register', () => {
       );
       assert.equal(syncs, 0);
 
+      // A "Download audio" restore of the note still running keeps it.
+      const { backgroundOperations } =
+        require('./backgroundOperations') as typeof import('./backgroundOperations');
+      let finishRestore = () => {};
+      const restore = backgroundOperations.run(
+        'local-audio-restore',
+        tv,
+        () => new Promise<void>((resolve) => (finishRestore = resolve)),
+      );
+      assert.match(
+        (
+          await del({
+            kind: 'note',
+            id: path.basename(tv),
+            generationId: `gen-${path.basename(tv)}`,
+          })
+        ).error ?? '',
+        /in use/,
+      );
+      finishRestore();
+      await restore;
+
       // The judged note goes with its audio.
       assert.equal(
         (

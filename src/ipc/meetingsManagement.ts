@@ -33,6 +33,7 @@ import {
 import { fingerprintTranscript } from '../transcriptCutoff';
 import { withNoteOperation } from '../noteOperationQueue';
 import { type TranscriptionJobHandle, pathKeys, transcriptionJobs } from '../transcriptionJobs';
+import { backgroundOperations, operationTarget } from './backgroundOperations';
 import { notCloudAudio } from './transcription';
 import type { IpcContext } from './types';
 
@@ -586,7 +587,7 @@ async function deleteCleanupItem(ctx: IpcContext, target: unknown): Promise<Clea
         return { success: false, error: 'Kept: it is no longer marked as empty or meaningless.' };
       }
       const audio = localAudioOf(note, opts.recordingsDir);
-      if (audio && isBusyRecording(ctx, audio)) {
+      if ((audio && isBusyRecording(ctx, audio)) || isRestoring(folderPath, audio)) {
         return { success: false, error: 'This recording is in use. Try again when it finishes.' };
       }
       fs.rmSync(folderPath, { recursive: true, force: true });
@@ -618,6 +619,21 @@ async function deleteCleanupItem(ctx: IpcContext, target: unknown): Promise<Clea
     }
   }
   return { success: true };
+}
+
+// A "Download audio" restore of this note or its recording still running:
+// deleting now would let it place an orphan recording afterwards.
+function isRestoring(folderPath: string, audio: string | undefined): boolean {
+  const targets = new Set([
+    operationTarget(folderPath),
+    ...(audio ? [operationTarget(audio)] : []),
+  ]);
+  return backgroundOperations
+    .snapshot()
+    .operations.some(
+      (op) =>
+        op.kind === 'local-audio-restore' && op.status === 'running' && targets.has(op.target),
+    );
 }
 
 /** Another note whose `meta.audioFile` is this recording, by folder name. */
