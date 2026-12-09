@@ -432,6 +432,13 @@ const api = {
   ): Promise<{ success: true } | { success: false; error: string }> =>
     invoke('delete-meeting', audioFilePath),
 
+  // Permanent removal of a saved note with no recording row: the note folder,
+  // plus its local audio unless another note uses it. Drive sync follows.
+  deleteNote: (
+    folderPath: string,
+  ): Promise<{ success: true } | { success: false; error: string }> =>
+    invoke('delete-note', folderPath),
+
   // Merge multiple recordings into a single re-transcribed note
   mergeRecordings: (opts: {
     paths: string[];
