@@ -1101,7 +1101,9 @@ function applyCredentialVisibility(): void {
 // A model field is shown only beside the choice that runs it: Summary shows
 // the summary provider's model, and Recorded files shows the model of the
 // resolved transcription backend (none for Soniox, or when nothing can
-// transcribe). Hidden fields keep their values and are still saved.
+// transcribe). The Gemini Flash model also translates live captions when
+// summaries use Gemini, so it stays visible then too. Hidden fields keep
+// their values and are still saved.
 function applyModelFieldVisibility(): void {
   if (!configModal || !aiProviderSelect) return;
   const aiProvider = aiProviderSelect.value === 'chatgpt' ? 'chatgpt' : 'gemini';
@@ -1112,7 +1114,8 @@ function applyModelFieldVisibility(): void {
     el.hidden = el.dataset.summaryProvider !== aiProvider;
   });
   configModal.querySelectorAll<HTMLElement>('[data-batch-provider]').forEach((el) => {
-    el.hidden = el.dataset.batchProvider !== batch;
+    const geminiTextUse = el.dataset.batchProvider === 'gemini' && aiProvider === 'gemini';
+    el.hidden = el.dataset.batchProvider !== batch && !geminiTextUse;
   });
 }
 

@@ -407,8 +407,9 @@
                   <label for="geminiFlashModelSelect">Gemini transcription model <span class="config-optional">optional</span></label>
                   <button type="button" id="resetGeminiFlashModel" class="reset-prompt-button">Reset to Default</button>
                 </div>
-                <select id="geminiFlashModelSelect"></select>
+                <select id="geminiFlashModelSelect" aria-describedby="geminiFlashModelHelp"></select>
                 <input type="text" id="geminiFlashModel" placeholder="gemini-2.5-flash" aria-label="Custom Gemini transcription model" hidden>
+                <small id="geminiFlashModelHelp">Transcribes recordings when Gemini is the transcription service. With Gemini summaries it also translates live captions.</small>
               </div>
               <div class="form-group" data-batch-provider="openai">
                 <div class="prompt-label-row">

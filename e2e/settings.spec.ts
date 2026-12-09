@@ -124,7 +124,8 @@ test('credential sections follow every provider that uses them', async () => {
       await window.getByRole('tab', { name: 'Transcription', exact: true }).click();
       await window.locator('#transcriptionProvider').selectOption('openai');
       await expect(window.locator('#openaiTranscriptionModelSelect')).toBeVisible();
-      await expect(window.locator('#geminiFlashModelSelect')).toBeHidden();
+      // The Gemini Flash model still translates live captions for Gemini summaries.
+      await expect(window.locator('#geminiFlashModelSelect')).toBeVisible();
       await window.getByRole('tab', { name: 'Summary', exact: true }).click();
       await expect(window.locator('#geminiModelSelect')).toBeVisible();
       await expect(window.locator('#geminiThinkingLevel')).toBeVisible();
