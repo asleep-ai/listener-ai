@@ -1318,10 +1318,6 @@ h1 {
   line-height: 1.45;
 }
 
-.config-credential-refs[hidden] {
-  display: none;
-}
-
 .config-optional {
   display: inline-block;
   margin-left: 6px;

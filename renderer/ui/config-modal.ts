@@ -33,6 +33,7 @@ import {
   CREDENTIAL_FALLBACK_SLOT,
   CREDENTIALS,
   type Credential,
+  type CredentialPlacement,
   type CredentialReference,
   type CredentialSlot,
   type CredentialUse,
@@ -1111,8 +1112,8 @@ function credentialBlock(credential: Credential): HTMLElement | null {
   );
 }
 
-// Moves a credential's one block into a slot. Nodes are moved, never cloned,
-// so ids, labels, and typed values stay with the input.
+// Moves a credential's one block into a slot when it must be shown although
+// no current choice uses it (a setup link pointing at it).
 function placeCredential(credential: Credential, slot: CredentialSlot): void {
   const block = credentialBlock(credential);
   const container = configModal?.querySelector<HTMLElement>(`[data-credential-slot="${slot}"]`);
@@ -1121,22 +1122,50 @@ function placeCredential(credential: Credential, slot: CredentialSlot): void {
   block.hidden = false;
 }
 
-function renderCredentialReferences(references: CredentialReference[]): void {
-  configModal?.querySelectorAll<HTMLElement>('[data-credential-refs]').forEach((container) => {
-    container.replaceChildren();
-    for (const ref of references) {
-      if (ref.slot !== container.dataset.credentialRefs) continue;
-      const note = document.createElement('p');
-      note.className = 'config-credential-ref';
-      const link = document.createElement('button');
-      link.type = 'button';
-      link.className = 'config-link-button';
-      link.dataset.goto = CREDENTIAL_INPUTS[ref.credential];
-      link.textContent = `${CREDENTIAL_NAMES[ref.credential]} in ${SLOT_NAMES[ref.home]}`;
-      note.append('Uses the ', link, '.');
-      container.append(note);
-    }
-    container.hidden = container.childElementCount === 0;
+function referenceNote(ref: CredentialReference): HTMLElement {
+  const note = document.createElement('p');
+  note.className = 'config-credential-ref';
+  note.dataset.credentialRef = ref.credential;
+  const link = document.createElement('button');
+  link.type = 'button';
+  link.className = 'config-link-button';
+  link.dataset.goto = CREDENTIAL_INPUTS[ref.credential];
+  link.textContent = `${CREDENTIAL_NAMES[ref.credential]} in ${SLOT_NAMES[ref.home]}`;
+  note.append('Uses the ', link, '.');
+  return note;
+}
+
+// Fills each slot with the credentials placed there (the one block per
+// credential, moved, never cloned, so ids, labels, and typed values stay with
+// the input) and reference notes for credentials placed earlier. Within a
+// slot the service the feature runs on comes before a fallback, so Live
+// captions shows its own key or note before the fallback's.
+function fillCredentialSlots(
+  placement: CredentialPlacement,
+  usage: Record<Credential, CredentialUse[]>,
+): void {
+  configModal?.querySelectorAll<HTMLElement>('[data-credential-slot]').forEach((container) => {
+    const slot = container.dataset.credentialSlot as CredentialSlot;
+    container.querySelectorAll('.config-credential-ref').forEach((note) => note.remove());
+    const entries: Array<{ rank: number; el: HTMLElement }> = [];
+    CREDENTIALS.forEach((credential, index) => {
+      const fallbackOnly =
+        slot === 'live' &&
+        usage[credential].includes('live fallback') &&
+        !usage[credential].includes('live captions');
+      const rank = (fallbackOnly ? 100 : 0) + index;
+      if (placement.home[credential] === slot) {
+        const block = credentialBlock(credential);
+        if (block) {
+          block.hidden = false;
+          entries.push({ rank, el: block });
+        }
+      }
+      const ref = placement.references.find((r) => r.credential === credential && r.slot === slot);
+      if (ref) entries.push({ rank, el: referenceNote(ref) });
+    });
+    entries.sort((x, y) => x.rank - y.rank);
+    for (const { el } of entries) container.appendChild(el);
   });
 }
 
@@ -1149,14 +1178,11 @@ function applyCredentialVisibility(): void {
   const usage = credentialUsage(choices);
   const placement = credentialPlacement(choices);
   for (const credential of CREDENTIALS) {
-    const slot = placement.home[credential];
-    if (slot) placeCredential(credential, slot);
-    else {
-      const block = credentialBlock(credential);
-      if (block) block.hidden = true;
-    }
+    if (placement.home[credential]) continue;
+    const block = credentialBlock(credential);
+    if (block) block.hidden = true;
   }
-  renderCredentialReferences(placement.references);
+  fillCredentialSlots(placement, usage);
   const usageLines: Record<string, CredentialUse[]> = {
     geminiUsage: usage.gemini,
     chatgptUsage: usage.chatgpt,

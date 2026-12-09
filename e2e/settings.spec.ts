@@ -122,7 +122,7 @@ test('each credential sits beside the first feature that uses it', async () => {
       await expect(window.locator('#openaiTranscriptionModelSelect')).toBeHidden();
       // Live captions reuse the key placed in Recorded files: a note, not a
       // second input, whose link focuses the one input.
-      const liveRefs = window.locator('[data-credential-refs="live"]');
+      const liveRefs = window.locator('[data-credential-slot="live"] .config-credential-ref');
       await expect(liveRefs).toHaveText('Uses the Gemini API key in Recorded files.');
       await expect(liveRefs.locator('[aria-live], [role="status"]')).toHaveCount(0);
       await window.locator('#geminiFlashModelSelect').focus();
@@ -160,6 +160,19 @@ test('each credential sits beside the first feature that uses it', async () => {
         });
       await expect(window.locator('#openaiApiKey')).toHaveValue('sk-e2e-unused');
       await expect(liveRefs).toHaveText('Uses the OpenAI API key in Recorded files.');
+      // The service live captions run on comes before the fallback's key.
+      await expect
+        .poll(() =>
+          window
+            .locator('[data-credential-slot="live"] > :not([hidden])')
+            .evaluateAll((els) =>
+              els.map(
+                (el) =>
+                  (el as HTMLElement).dataset.credentialRef ?? (el as HTMLElement).dataset.provider,
+              ),
+            ),
+        )
+        .toEqual(['openai', 'gemini']);
 
       // Gemini summaries: the Gemini key moves to Summary and ChatGPT goes away.
       await window.getByRole('tab', { name: /Summary/ }).click();
@@ -183,7 +196,7 @@ test('each credential sits beside the first feature that uses it', async () => {
       await expect(window.locator('#openaiTranscriptionModelSelect')).toBeVisible();
       // The Gemini Flash model still translates live captions for Gemini summaries.
       await expect(window.locator('#geminiFlashModelSelect')).toBeVisible();
-      await expect(liveRefs.locator('p')).toHaveText([
+      await expect(liveRefs).toHaveText([
         'Uses the OpenAI API key in Recorded files.',
         'Uses the Gemini API key in Summary.',
       ]);
