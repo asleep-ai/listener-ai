@@ -19,10 +19,19 @@ export interface CleanupCandidate {
   /** Seconds, from the file header when it has one, else estimated from size. */
   durationSeconds?: number;
   durationEstimated?: boolean;
+  /** Whether a transcription ran (its text may still be empty). */
+  transcribed: boolean;
+  /** Transcript text, trimmed and capped at TRANSCRIPT_PREVIEW_CHARS, so the
+   * user can judge the recording before deleting it. */
+  transcript?: string;
+  transcriptTruncated?: boolean;
   reasons: CleanupReason[];
   /** The recording carries flagged notes. */
   hasNotes: boolean;
 }
+
+/** Most transcript text sent to the dialog per recording. */
+export const TRANSCRIPT_PREVIEW_CHARS = 4000;
 
 /** Threshold choices the dialog offers; the first is the default. */
 export const CLEANUP_THRESHOLD_SECONDS = [60, 30, 120, 300] as const;
@@ -167,7 +176,18 @@ export async function evaluateCleanupCandidate(
     ...(durationEstimated ? { durationEstimated } : {}),
     reasons,
     hasNotes,
+    transcribed,
+    ...transcriptPreview(transcriptText),
   };
+}
+
+function transcriptPreview(
+  text: string | undefined,
+): Pick<CleanupCandidate, 'transcript' | 'transcriptTruncated'> {
+  const trimmed = (text ?? '').trim();
+  if (!trimmed) return {};
+  if (trimmed.length <= TRANSCRIPT_PREVIEW_CHARS) return { transcript: trimmed };
+  return { transcript: trimmed.slice(0, TRANSCRIPT_PREVIEW_CHARS), transcriptTruncated: true };
 }
 
 export async function findCleanupCandidates(opts: FindCleanupOptions): Promise<CleanupCandidate[]> {

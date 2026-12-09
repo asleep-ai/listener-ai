@@ -252,9 +252,25 @@ test('Clean up lists short and empty recordings and deletes each one on its own'
     join(dataDir, 'metadata', 'Silent_2026-10-21T00-00-00-000Z.json'),
     JSON.stringify({ filePath: empty, transcriptionPath: emptyNote }),
   );
+  const flaggedNote = saveTranscription({
+    title: 'Flagged',
+    audioFilePath: flagged,
+    dataPath: dataDir,
+    result: {
+      emoji: '',
+      transcript: 'Speaker 1: Quick check before the call.\nSpeaker 2: Sounds good.',
+      summary: '',
+      keyPoints: [],
+      actionItems: [],
+    },
+  });
   writeFileSync(
     join(dataDir, 'metadata', 'Flagged_2026-10-22T00-00-00-000Z.json'),
-    JSON.stringify({ filePath: flagged, liveNotes: [{ offsetMs: 1000, text: 'keep' }] }),
+    JSON.stringify({
+      filePath: flagged,
+      transcriptionPath: flaggedNote,
+      liveNotes: [{ offsetMs: 1000, text: 'keep' }],
+    }),
   );
   const { page } = await meetingApp.start();
   try {
@@ -265,6 +281,14 @@ test('Clean up lists short and empty recordings and deletes each one on its own'
     await expect(deletes).toHaveCount(3);
     await expect(dialog.getByRole('button', { name: /^Delete Silent.*Empty transcript/ })).toBeVisible();
     await expect(dialog.getByRole('button', { name: /^Delete Flagged.*Has flagged notes/ })).toBeVisible();
+    // Each row shows what was said, or why there is nothing to read.
+    const rowText = (title: string) =>
+      dialog.locator('li').filter({ hasText: title }).locator('.cleanup-transcript-text');
+    await expect(rowText('Flagged')).toHaveText(
+      'Speaker 1: Quick check before the call.\nSpeaker 2: Sounds good.',
+    );
+    await expect(rowText('Silent')).toHaveText('Transcript came back empty.');
+    await expect(rowText('Tap')).toHaveText('Not transcribed yet.');
 
     // A shorter threshold drops the 45 s recording but keeps the 3 s one.
     await page.locator('#cleanupThreshold').selectOption('30');

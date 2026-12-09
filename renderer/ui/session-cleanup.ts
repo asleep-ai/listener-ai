@@ -32,6 +32,47 @@ function describeCandidate(candidate: CleanupCandidate): string {
   return parts.join(' · ');
 }
 
+let transcriptBlockSeq = 0;
+
+// What was said, so a recording can be judged before it is deleted: a
+// three-line preview that expands in place, or why there is nothing to show.
+function transcriptBlock(candidate: CleanupCandidate): HTMLElement {
+  const block = document.createElement('div');
+  block.className = 'cleanup-transcript';
+  const text = document.createElement('p');
+  text.className = 'cleanup-transcript-text';
+  if (!candidate.transcript) {
+    text.classList.add('is-missing');
+    text.textContent = candidate.transcribed
+      ? 'Transcript came back empty.'
+      : 'Not transcribed yet.';
+    block.appendChild(text);
+    return block;
+  }
+  text.id = `cleanup-transcript-${++transcriptBlockSeq}`;
+  text.textContent = candidate.transcriptTruncated
+    ? `${candidate.transcript}…`
+    : candidate.transcript;
+  block.appendChild(text);
+  // Long enough to be clamped: offer the rest in place.
+  if (candidate.transcript.length > 160 || candidate.transcript.split('\n').length > 3) {
+    text.classList.add('is-clamped');
+    const toggle = document.createElement('button');
+    toggle.type = 'button';
+    toggle.className = 'config-link-button cleanup-transcript-toggle';
+    toggle.textContent = 'Show more';
+    toggle.setAttribute('aria-expanded', 'false');
+    toggle.setAttribute('aria-controls', text.id);
+    toggle.addEventListener('click', () => {
+      const expanded = text.classList.toggle('is-clamped') === false;
+      toggle.textContent = expanded ? 'Show less' : 'Show more';
+      toggle.setAttribute('aria-expanded', String(expanded));
+    });
+    block.appendChild(toggle);
+  }
+  return block;
+}
+
 export function setupSessionCleanup(): void {
   const button = document.getElementById('cleanupRecordingsButton');
   button?.addEventListener('click', () => {
@@ -128,7 +169,7 @@ async function openCleanupDialog(): Promise<void> {
       const meta = document.createElement('div');
       meta.className = 'merge-list-item-meta';
       meta.textContent = describeCandidate(candidate);
-      info.append(title, meta);
+      info.append(title, meta, transcriptBlock(candidate));
       const button = document.createElement('button');
       button.type = 'button';
       button.className = 'cleanup-delete';

@@ -4,6 +4,7 @@ import * as path from 'node:path';
 import { describe, it } from 'node:test';
 import {
   OPUS_BYTES_PER_SECOND,
+  TRANSCRIPT_PREVIEW_CHARS,
   type CleanupSidecar,
   classifyCleanup,
   estimateDurationSeconds,
@@ -115,6 +116,11 @@ describe('findCleanupCandidates', () => {
       assert.equal(byPath.get(tiny)!.durationEstimated, true);
       assert.equal(byPath.get(tiny)!.title, 'Untitled_Meeting');
       assert.deepEqual(byPath.get(silent)!.reasons, ['empty-transcript']);
+      // The transcript travels with the row so it can be read before deleting.
+      assert.equal(byPath.get(silent)!.transcribed, true);
+      assert.equal(byPath.get(silent)!.transcript, undefined);
+      assert.equal(byPath.get(flagged)!.transcript, 'Hello there');
+      assert.equal(byPath.get(tiny)!.transcribed, false);
       assert.equal(byPath.get(flagged)!.hasNotes, true);
       assert.equal(byPath.get(tiny)!.hasNotes, false);
       assert.equal(byPath.has(long), false);
@@ -155,6 +161,25 @@ describe('findCleanupCandidates', () => {
         [[shortMp3, 20, undefined]],
       );
       assert.equal(probed.includes(big), false);
+    } finally {
+      rmDir(root);
+    }
+  });
+
+  it('caps the transcript preview', async () => {
+    const { root, recordings, write, note } = setup();
+    try {
+      const audio = write('Long_talk_2026-01-01T00-00-00-000Z.webm', OPUS_BYTES_PER_SECOND * 5);
+      const folder = note('long-talk', `  ${'가'.repeat(TRANSCRIPT_PREVIEW_CHARS + 10)}  `);
+      const [candidate] = await findCleanupCandidates({
+        recordingsDir: recordings,
+        thresholdSeconds: 60,
+        readSidecar: async (p) => (p === audio ? { transcriptionPath: folder } : null),
+        isBusy: () => false,
+        isContainedTranscriptionPath: (p): p is string => typeof p === 'string',
+      });
+      assert.equal(candidate.transcript?.length, TRANSCRIPT_PREVIEW_CHARS);
+      assert.equal(candidate.transcriptTruncated, true);
     } finally {
       rmDir(root);
     }
