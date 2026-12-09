@@ -166,6 +166,26 @@ describe('findCleanupCandidates', () => {
     }
   });
 
+  it('lists a recording being transcribed as transcribing instead of hiding it', async () => {
+    const { root, recordings, write } = setup();
+    try {
+      const audio = write('Busy_2026-01-01T00-00-00-000Z.webm', OPUS_BYTES_PER_SECOND * 5);
+      const base = {
+        recordingsDir: recordings,
+        thresholdSeconds: 60,
+        readSidecar: async () => null,
+        isBusy: () => true,
+        isContainedTranscriptionPath: (p: string | undefined): p is string => typeof p === 'string',
+      };
+      const [listed] = await findCleanupCandidates({ ...base, isTranscribing: (p) => p === audio });
+      assert.equal(listed.transcribing, true);
+      // Without the hook (the delete path) a busy recording is never offered.
+      assert.deepEqual(await findCleanupCandidates(base), []);
+    } finally {
+      rmDir(root);
+    }
+  });
+
   it('caps the transcript preview', async () => {
     const { root, recordings, write, note } = setup();
     try {

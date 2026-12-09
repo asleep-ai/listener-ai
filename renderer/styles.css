@@ -3401,6 +3401,14 @@ h1 {
   background-color: transparent;
 }
 
+.cleanup-actions-row {
+  padding: 0 24px 8px;
+}
+
+.cleanup-actions-row:has(> [hidden]) {
+  display: none;
+}
+
 .cleanup-transcript {
   margin-top: 6px;
 }

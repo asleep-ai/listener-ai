@@ -325,6 +325,64 @@ test('Clean up lists short and empty recordings and deletes each one on its own'
   }
 });
 
+test('Clean up transcribes untranscribed recordings one by one so they can be read first', async () => {
+  const dataDir = meetingApp.seed({ aiProvider: 'gemini', geminiApiKey: 'synthetic-unused-key' });
+  const recordings = join(dataDir, 'recordings');
+  mkdirSync(recordings, { recursive: true });
+  const ping = join(recordings, 'Ping_2026-10-24T00-00-00-000Z.webm');
+  const tap = join(recordings, 'Tap_2026-10-25T00-00-00-000Z.webm');
+  writeFileSync(ping, Buffer.alloc(8000 * 4, 1));
+  writeFileSync(tap, Buffer.alloc(8000 * 3, 1));
+  const { app, page } = await meetingApp.start();
+  // Offline provider: each recording "says" its own file name. Restored below
+  // so the shared process keeps its real provider for later cases.
+  await app.evaluate(({ app }) => {
+    const service = (process as any).mainModule.require(
+      `${app.getAppPath()}/dist/geminiService.js`,
+    ).GeminiService.prototype;
+    (globalThis as any).__cleanupOriginalTranscribe = service.transcribeAudio;
+    service.transcribeAudio = async (file: string) => ({
+      transcript: `Speaker 1: Hello from ${file.split('/').pop()!.split('_')[0]}.`,
+      summary: 'Short check.',
+      keyPoints: [],
+      actionItems: [],
+      emoji: '',
+      suggestedTitle: '',
+    });
+  });
+  try {
+    await page.locator('#cleanupRecordingsButton').click();
+    const dialog = page.locator('#cleanupModal');
+    const rowText = (title: string) =>
+      dialog.locator('li').filter({ hasText: title }).locator('.cleanup-transcript-text');
+    await expect(rowText('Ping')).toHaveText('Not transcribed yet.');
+    const transcribeAll = page.locator('#cleanupTranscribeAll');
+    await expect(transcribeAll).toHaveText('Transcribe 2 not yet transcribed');
+    await transcribeAll.click();
+
+    await expect(page.locator('#cleanupStatus')).toHaveText('Transcribed 2 of 2.');
+    await expect(rowText('Ping')).toHaveText('Speaker 1: Hello from Ping.');
+    await expect(rowText('Tap')).toHaveText('Speaker 1: Hello from Tap.');
+    await expect(transcribeAll).toBeHidden();
+
+    // Now readable, each can be deleted on its own.
+    await dialog.getByRole('button', { name: /^Delete Tap/ }).click();
+    await expect(dialog.locator('li').filter({ hasText: 'Tap' })).toHaveCount(0);
+    expect(existsSync(tap)).toBe(false);
+    expect(existsSync(ping)).toBe(true);
+    await page.locator('#cleanupDone').click();
+  } finally {
+    await app.evaluate(({ app }) => {
+      const service = (process as any).mainModule.require(
+        `${app.getAppPath()}/dist/geminiService.js`,
+      ).GeminiService.prototype;
+      service.transcribeAudio = (globalThis as any).__cleanupOriginalTranscribe;
+      delete (globalThis as any).__cleanupOriginalTranscribe;
+    });
+    await meetingApp.finish();
+  }
+});
+
 test('Drive-backed storage: cloud-only rows, local-only actions, and the storage setting', async () => {
   const dataDir = meetingApp.seed({ aiProvider: 'gemini', geminiApiKey: 'synthetic-unused-key' });
   const fs = require('node:fs') as typeof import('node:fs');

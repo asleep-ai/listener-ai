@@ -55,12 +55,17 @@ export function register(ctx: IpcContext): void {
 
   // Recordings that are too short, or whose transcription came back empty,
   // for the "Clean up" dialog. Recordings in use (capture, header remux,
-  // running transcription/merge jobs, read leases) are never offered.
+  // merge jobs, read leases) are never offered; one being transcribed is
+  // listed as transcribing and cannot be deleted.
   ipcMain.handle('find-cleanup-candidates', async (_, thresholdSeconds: unknown) => {
     try {
       const candidates = await findCleanupCandidates({
         recordingsDir: path.join(app.getPath('userData'), 'recordings'),
         ...(await cleanupOptions(ctx, thresholdSeconds)),
+        // Listed while transcribing so the dialog can show progress; the
+        // delete path leaves this out, so such a row is never deleted.
+        isTranscribing: (audioPath) =>
+          transcriptionJobs.findActive(path.resolve(audioPath), 'transcribe') !== undefined,
       });
       return { success: true as const, candidates };
     } catch (error) {

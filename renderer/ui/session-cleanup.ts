@@ -1,10 +1,14 @@
 // "Clean up" dialog: lists recordings that are too short or whose transcript
-// came back empty (found by main). Each row has its own Delete button that
-// removes that recording right away; nothing is deleted in bulk.
+// came back empty (found by main), with what was said in each. Recordings not
+// transcribed yet can be transcribed one after another from here, so they can
+// be read before deciding. Each row has its own Delete button that removes
+// that recording right away; nothing is deleted in bulk.
 
 import type { CleanupCandidate } from '../../src/sessionCleanup';
+import { requireAiSetup } from './config-modal';
 import { showToast } from './notifications';
 import { loadRecordings } from './recordings-list';
+import { transcribeWithFfmpegRetry } from './transcription-modal';
 
 function formatDuration(seconds: number, estimated: boolean): string {
   const whole = Math.round(seconds);
@@ -41,11 +45,13 @@ function transcriptBlock(candidate: CleanupCandidate): HTMLElement {
   block.className = 'cleanup-transcript';
   const text = document.createElement('p');
   text.className = 'cleanup-transcript-text';
-  if (!candidate.transcript) {
+  if (candidate.transcribing || !candidate.transcript) {
     text.classList.add('is-missing');
-    text.textContent = candidate.transcribed
-      ? 'Transcript came back empty.'
-      : 'Not transcribed yet.';
+    text.textContent = candidate.transcribing
+      ? 'Transcribing…'
+      : candidate.transcribed
+        ? 'Transcript came back empty.'
+        : 'Not transcribed yet.';
     block.appendChild(text);
     return block;
   }
@@ -87,10 +93,17 @@ async function openCleanupDialog(): Promise<void> {
   const threshold = document.getElementById('cleanupThreshold') as HTMLSelectElement | null;
   const doneBtn = document.getElementById('cleanupDone');
   const closeBtn = document.getElementById('cleanupClose');
-  if (!modal || !list || !status || !threshold || !doneBtn || !closeBtn) return;
+  const transcribeAllBtn = document.getElementById(
+    'cleanupTranscribeAll',
+  ) as HTMLButtonElement | null;
+  if (!modal || !list || !status || !threshold || !doneBtn || !closeBtn || !transcribeAllBtn) {
+    return;
+  }
   if (modal.open) return;
 
   let loadToken = 0;
+  let candidates: CleanupCandidate[] = [];
+  let batchRunning = false;
   // Threshold the shown list was built with; main re-checks against it.
   let shownThreshold = Number(threshold.value);
 
@@ -153,14 +166,33 @@ async function openCleanupDialog(): Promise<void> {
     }
   };
 
-  const render = (candidates: CleanupCandidate[]): void => {
+  const untranscribed = (): CleanupCandidate[] =>
+    candidates.filter((c) => !c.transcribed && !c.transcribing);
+
+  const updateTranscribeAll = (): void => {
+    const pending = untranscribed().length;
+    transcribeAllBtn.hidden = pending === 0 && !batchRunning;
+    transcribeAllBtn.disabled = batchRunning;
+    transcribeAllBtn.textContent = batchRunning
+      ? 'Transcribing…'
+      : `Transcribe ${pending} not yet transcribed`;
+  };
+
+  const render = (): void => {
+    // A refresh while the user is in the list keeps focus on the same row.
+    const focusedPath = list.contains(document.activeElement)
+      ? (document.activeElement?.closest<HTMLElement>('li')?.dataset.path ?? null)
+      : null;
     list.innerHTML = '';
+    updateTranscribeAll();
     if (candidates.length === 0) {
       showEmpty('Nothing to clean up.');
+      if (focusedPath !== null) threshold.focus();
       return;
     }
     for (const candidate of candidates) {
       const li = document.createElement('li');
+      li.dataset.path = candidate.path;
       const info = document.createElement('div');
       info.className = 'merge-list-item-info';
       const title = document.createElement('div');
@@ -175,19 +207,32 @@ async function openCleanupDialog(): Promise<void> {
       button.className = 'cleanup-delete';
       button.textContent = 'Delete';
       button.setAttribute('aria-label', `Delete ${candidate.title}, ${meta.textContent}`);
+      // Main refuses to delete a recording that is being transcribed.
+      button.disabled = candidate.transcribing === true;
       button.addEventListener('click', () => {
         void deleteRow(candidate, li, button);
       });
       li.append(info, button);
       list.appendChild(li);
     }
+    if (focusedPath !== null) {
+      const row = Array.from(list.querySelectorAll<HTMLElement>('li')).find(
+        (li) => li.dataset.path === focusedPath,
+      );
+      const target = row?.querySelector<HTMLButtonElement>('.cleanup-delete:not(:disabled)');
+      (target ?? threshold).focus();
+    }
   };
 
-  const load = async (): Promise<void> => {
+  // `quiet` refreshes in place during a transcription batch: no placeholder,
+  // and the batch keeps the status line.
+  const load = async ({ quiet = false } = {}): Promise<void> => {
     const token = ++loadToken;
     const requested = Number(threshold.value);
-    showEmpty('Looking for short or empty recordings…');
-    setStatus('');
+    if (!quiet) {
+      showEmpty('Looking for short or empty recordings…');
+      setStatus('');
+    }
     try {
       const result = await window.electronAPI.findCleanupCandidates(requested);
       if (token !== loadToken || !modal.open) return;
@@ -197,8 +242,10 @@ async function openCleanupDialog(): Promise<void> {
         return;
       }
       shownThreshold = requested;
-      render(result.candidates);
-      const count = result.candidates.length;
+      candidates = result.candidates;
+      render();
+      if (quiet) return;
+      const count = candidates.length;
       setStatus(
         count === 0 ? 'No recordings match.' : `${count} recording${count === 1 ? '' : 's'} found.`,
       );
@@ -210,12 +257,58 @@ async function openCleanupDialog(): Promise<void> {
   };
 
   const onThresholdChange = (): void => {
-    void load();
+    void load({ quiet: batchRunning });
+  };
+
+  // Transcribes the listed recordings that have no transcript yet, one at a
+  // time, refreshing the list after each so its transcript can be read right
+  // away. Closing the dialog stops new ones from starting; a transcription
+  // already running finishes in main.
+  const onTranscribeAll = async (): Promise<void> => {
+    if (batchRunning || untranscribed().length === 0) return;
+    if (!(await requireAiSetup({ transcription: true }))) return;
+    if (!modal.open) return;
+    const queue = untranscribed().map((c) => c.path);
+    batchRunning = true;
+    updateTranscribeAll();
+    let done = 0;
+    const failures: string[] = [];
+    for (const [index, filePath] of queue.entries()) {
+      if (!modal.open) break;
+      // Skip a row deleted or transcribed elsewhere since the batch started.
+      if (!untranscribed().some((c) => c.path === filePath)) continue;
+      setStatus(`Transcribing ${index + 1} of ${queue.length}…`);
+      const run = transcribeWithFfmpegRetry(filePath, () => modal.open);
+      // Main admits the job before this scan runs, so the row shows it.
+      void load({ quiet: true });
+      try {
+        const result = await run;
+        if (result.success) done++;
+        else if (!result.cancelled) failures.push(result.error || 'Unknown error');
+      } catch (err) {
+        failures.push(err instanceof Error ? err.message : String(err));
+      }
+      if (modal.open) await load({ quiet: true });
+    }
+    batchRunning = false;
+    const summary =
+      `Transcribed ${done} of ${queue.length}.` +
+      (failures.length > 0 ? ` ${failures.length} failed: ${failures[0]}` : '');
+    if (modal.open) {
+      updateTranscribeAll();
+      setStatus(summary, failures.length > 0);
+    } else {
+      showToast(summary, failures.length > 0 ? 'error' : undefined);
+    }
+  };
+  const onTranscribeAllClick = (): void => {
+    void onTranscribeAll();
   };
 
   const cleanup = (): void => {
     loadToken++;
     threshold.removeEventListener('change', onThresholdChange);
+    transcribeAllBtn.removeEventListener('click', onTranscribeAllClick);
     doneBtn.removeEventListener('click', close);
     closeBtn.removeEventListener('click', close);
     modal.removeEventListener('cancel', onEscape);
@@ -232,6 +325,7 @@ async function openCleanupDialog(): Promise<void> {
   }
 
   threshold.addEventListener('change', onThresholdChange);
+  transcribeAllBtn.addEventListener('click', onTranscribeAllClick);
   doneBtn.addEventListener('click', close);
   closeBtn.addEventListener('click', close);
   modal.addEventListener('cancel', onEscape);

@@ -19,6 +19,8 @@ export interface CleanupCandidate {
   /** Seconds, from the file header when it has one, else estimated from size. */
   durationSeconds?: number;
   durationEstimated?: boolean;
+  /** A transcription is running for it right now; it cannot be deleted. */
+  transcribing?: boolean;
   /** Whether a transcription ran (its text may still be empty). */
   transcribed: boolean;
   /** Transcript text, trimmed and capped at TRANSCRIPT_PREVIEW_CHARS, so the
@@ -85,6 +87,8 @@ export interface FindCleanupOptions {
   probeDuration?(audioPath: string): Promise<number | undefined>;
   /** Recording in progress or used by a running job: never offered. */
   isBusy(audioPath: string): boolean;
+  /** A transcription is running for it: listed (marked) but not deletable. */
+  isTranscribing?(audioPath: string): boolean;
   isContainedTranscriptionPath(folderPath: string | undefined): folderPath is string;
 }
 
@@ -121,7 +125,8 @@ export async function evaluateCleanupCandidate(
   if (file.startsWith('.') || isTranscriptionTempFile(file)) return undefined;
   const ext = path.extname(file);
   if (!isSupportedAudioExtension(ext)) return undefined;
-  if (opts.isBusy(filePath)) return undefined;
+  const transcribing = opts.isTranscribing?.(filePath) === true;
+  if (!transcribing && opts.isBusy(filePath)) return undefined;
   let stats: fs.Stats;
   try {
     stats = fs.statSync(filePath);
@@ -177,6 +182,7 @@ export async function evaluateCleanupCandidate(
     reasons,
     hasNotes,
     transcribed,
+    ...(transcribing ? { transcribing } : {}),
     ...transcriptPreview(transcriptText),
   };
 }
