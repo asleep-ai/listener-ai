@@ -9,13 +9,13 @@ When prices drift, update the date in the cell and re-cite from the provider's o
 | Use case | Provider config | Model | Pricing | Notes |
 |---|---|---|---|---|
 | Transcription (Gemini) | `geminiFlashModel` | gemini-2.5-flash | $1.00/M audio-input tokens, $2.50/M output | Audio input only at this rate; text/image input is $0.30/M. Speaker diarization works via prompt instructions. |
-| Summary (Gemini) | `geminiModel` | gemini-3.5-flash | $1.50/M input, $9.00/M output | Native thinking on (`thinking_level` configurable via `geminiThinkingLevel`: low/medium/high, default medium). Output billing includes thought tokens. |
+| Summary (Gemini) | `geminiModel` | gemini-3.6-flash | $1.50/M input, $7.50/M output (introductory $0.75/$3.75 through 2026-12-31) | Native thinking on (`thinking_level` configurable via `geminiThinkingLevel`: low/medium/high, default medium). Output billing includes thought tokens. |
 | Transcription (OpenAI API, explicit) | `transcriptionProvider=openai`, `openaiApiKey`, `openaiTranscriptionModel` | gpt-4o-transcribe-diarize (default) | $0.006/min, billed to the user's OpenAI API account | Native speaker labels; rejects `prompt`, so `knownWords` is dropped. Switch to `gpt-4o-transcribe` for glossary support without speaker labels; `gpt-transcribe` also takes a glossary but is Custom-only and unpriced (usage records $0, unknown model). |
 | Summary + agent (ChatGPT plan) | `aiProvider=chatgpt`, `chatgptModel` | account-specific list from `GET /v1/models` | Counted against the user's ChatGPT Plus/Pro plan usage limits; no per-token charge to an API account | Sign in with ChatGPT. No `temperature`, `max_output_tokens`, or other unsupported Responses fields. Cannot process audio. |
 | Live transcription (streaming) | `liveSttProvider`, `openaiLiveTranscriptionModel` | gpt-realtime-whisper or gemini-3.1-flash-live-preview | OpenAI: $0.017/min. Gemini: ~$0.005/min input audio | Auto mode tries OpenAI Realtime with a direct OpenAI API key, then Gemini Live, then chunked fallback. |
 | Live translation (streaming captions) | `liveSttProvider`, `openaiLiveTranslationModel`, `liveTranslationLanguage` | gpt-realtime-translate or gemini-3.5-live-translate-preview | OpenAI: $0.034/min. Gemini: $0.0053/min input audio + $0.0315/min output audio | OpenAI Realtime live translation requires a standard OpenAI API key; ChatGPT sign-in does not cover it. |
-| Transcription (Soniox, opt-in) | `transcriptionProvider=soniox`, `sonioxApiKey` | stt-async-v5 | $0.10/hr ($0.00167/min) | Diarization, language identification, formatting and translation bundled at that price. Whole file in one job up to 300 min, so speaker ids stay consistent. |
-| Live transcription (Soniox, opt-in) | `liveSttProvider=soniox`, `sonioxApiKey` | stt-rt-v5 | $0.12/hr ($0.002/min) | Explicit opt-in only, never chosen by `auto`. Diarization off in realtime by decision D5. |
+| Transcription (Soniox, opt-in) | `transcriptionProvider=soniox`, `sonioxApiKey` | stt-async-v6 | $0.10/hr ($0.00167/min) | Diarization, language identification, formatting and translation bundled at that price. Whole file in one job up to 300 min, so speaker ids stay consistent. |
+| Live transcription (Soniox, opt-in) | `liveSttProvider=soniox`, `sonioxApiKey` | stt-rt-v6 | $0.12/hr ($0.002/min) | Explicit opt-in only, never chosen by `auto`. Diarization off in realtime by decision D5. |
 
 ## Provider notes
 
@@ -35,7 +35,8 @@ All prices per 1M tokens unless noted.
 
 | Model | Input | Output | Notes |
 |---|---|---|---|
-| gemini-3.5-flash | $1.50 | $9.00 | GA 2026-05-19. Native always-on thinking; output billing includes thought tokens. 1M ctx, 65k max output. |
+| gemini-3.6-flash | $1.50 | $7.50 | Default summary model since 2026-12. Introductory $0.75/$3.75 through 2026-12-31. Same 1M ctx, 65k max output and thinking levels as 3.5 Flash. |
+| gemini-3.5-flash | $1.50 | $9.00 | Previous default; removed from AI Studio, the API id now routes to 3.6 Flash. GA 2026-05-19. Native always-on thinking; output billing includes thought tokens. 1M ctx, 65k max output. |
 | gemini-2.5-pro (≤200k ctx) | $1.25 | $10.00 | Previous default summary model. Context cache: $0.125/M/hr storage |
 | gemini-2.5-pro (>200k ctx) | $2.50 | $15.00 | Same model, higher-context tier |
 | gemini-2.5-flash (text/image/video in) | $0.30 | $2.50 | Context cache: $0.03/M/hr |
@@ -86,8 +87,8 @@ For comparison only — none of these are wired into Listener.AI today, except S
 | Rev.ai Reverb | $0.20/hr (~$0.0033/min) | Yes | unverified | 5 hr credit | <https://www.rev.ai/pricing> |
 | Rev.ai Reverb Turbo | $0.10/hr (~$0.0017/min) | Yes | unverified | 5 hr credit | <https://www.rev.ai/pricing> |
 | Speechmatics (Pro tier) | from $0.24/hr (~$0.004/min) | Yes | not publicly itemized | 480 min/month | <https://www.speechmatics.com/pricing> |
-| Soniox stt-async-v5 (wired, opt-in) | $0.10/hr (~$0.0017/min) | Yes (4.4% WER on Korean FLEURS) | included | none since 2025-10-27 | <https://soniox.com/pricing> |
-| Soniox stt-rt-v5 (wired, opt-in) | $0.12/hr (~$0.002/min) | Yes | included | none since 2025-10-27 | <https://soniox.com/pricing> |
+| Soniox stt-async-v6 (wired, opt-in; v5 removed 2026-12-15) | $0.10/hr (~$0.0017/min) | Yes (4.4% WER on Korean FLEURS) | included | none since 2025-10-27 | <https://soniox.com/pricing> |
+| Soniox stt-rt-v6 (wired, opt-in; v5 removed 2026-12-15) | $0.12/hr (~$0.002/min) | Yes | included | none since 2025-10-27 | <https://soniox.com/pricing> |
 
 All verified 2026-05-13.
 

@@ -96,10 +96,10 @@ describe('piAiClient.completeSimple', () => {
 });
 
 describe('piAiClient.getModel', () => {
-  it('returns the bundled gemini-3.5-flash model', async () => {
-    const model = await getModel('gemini', 'gemini-3.5-flash');
+  it('returns the bundled default summary model', async () => {
+    const model = await getModel('gemini', DEFAULT_GEMINI_MODEL);
 
-    assert.equal(model.id, 'gemini-3.5-flash');
+    assert.equal(model.id, 'gemini-3.6-flash');
     assert.equal((model as { provider: string }).provider, 'google');
     assert.equal((model as { reasoning: boolean }).reasoning, true);
   });
