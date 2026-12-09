@@ -15,7 +15,7 @@ import type {
 import { requireAiSetup } from './config-modal';
 import { showToast } from './notifications';
 import { loadRecordings } from './recordings-list';
-import { transcribeWithFfmpegRetry } from './transcription-modal';
+import { showSavedTranscript, transcribeWithFfmpegRetry } from './transcription-modal';
 
 /** Judge calls in flight at once. */
 const CHECK_CONCURRENCY = 3;
@@ -49,39 +49,37 @@ function describeItem(item: CleanupItem): string {
     if (!item.deletable && !item.transcribing) parts.push('Transcribe it to check before deleting');
     return parts.join(' · ');
   }
+  if (item.durationSeconds !== undefined) parts.push(formatDuration(item.durationSeconds));
   if (item.empty) parts.push('Empty transcript');
+  else parts.push(`${item.transcriptChars.toLocaleString()} characters`);
+  if (item.speakers > 0) parts.push(`${item.speakers} speaker${item.speakers === 1 ? '' : 's'}`);
   if (item.hasNotes) parts.push('Has flagged notes');
   if (!item.audioLocal) parts.push('Audio not on this device');
   if (item.busy) parts.push('In use');
   return parts.join(' · ');
 }
 
-let transcriptBlockSeq = 0;
+let expandableSeq = 0;
 
-// What was said, so a note can be judged before it is deleted: a three-line
-// preview that expands in place, or why there is nothing to show.
-function transcriptBlock(item: CleanupItem): HTMLElement {
+// A labelled block of text that shows a few lines and expands in place.
+function expandableText(
+  className: string,
+  label: string,
+  body: string,
+  truncated = false,
+): HTMLElement {
   const block = document.createElement('div');
-  block.className = 'cleanup-transcript';
+  block.className = `cleanup-transcript ${className}`;
+  const heading = document.createElement('div');
+  heading.className = 'cleanup-label';
+  heading.textContent = label;
   const text = document.createElement('p');
   text.className = 'cleanup-transcript-text';
-  const transcript = item.kind === 'note' ? item.transcript : undefined;
-  if (!transcript) {
-    text.classList.add('is-missing');
-    text.textContent =
-      item.kind === 'recording' && item.transcribing
-        ? 'Transcribing…'
-        : item.empty
-          ? 'Transcript came back empty.'
-          : 'Not transcribed yet.';
-    block.appendChild(text);
-    return block;
-  }
-  text.id = `cleanup-transcript-${++transcriptBlockSeq}`;
-  text.textContent = (item as CleanupNote).transcriptTruncated ? `${transcript}…` : transcript;
-  block.appendChild(text);
+  text.id = `cleanup-text-${++expandableSeq}`;
+  text.textContent = truncated ? `${body}…` : body;
+  block.append(heading, text);
   // Long enough to be clamped: offer the rest in place.
-  if (transcript.length > 160 || transcript.split('\n').length > 3) {
+  if (body.length > 240 || body.split('\n').length > 4) {
     text.classList.add('is-clamped');
     const toggle = document.createElement('button');
     toggle.type = 'button';
@@ -89,14 +87,56 @@ function transcriptBlock(item: CleanupItem): HTMLElement {
     toggle.textContent = 'Show more';
     toggle.setAttribute('aria-expanded', 'false');
     toggle.setAttribute('aria-controls', text.id);
+    toggle.setAttribute('aria-label', `Show more of the ${label.toLowerCase()}`);
     toggle.addEventListener('click', () => {
       const expanded = text.classList.toggle('is-clamped') === false;
       toggle.textContent = expanded ? 'Show less' : 'Show more';
       toggle.setAttribute('aria-expanded', String(expanded));
+      toggle.setAttribute(
+        'aria-label',
+        `Show ${expanded ? 'less' : 'more'} of the ${label.toLowerCase()}`,
+      );
     });
     block.appendChild(toggle);
   }
   return block;
+}
+
+// What was said, so a note can be judged before it is deleted: a preview
+// that expands in place, or why there is nothing to show.
+function transcriptBlock(item: CleanupItem): HTMLElement {
+  const transcript = item.kind === 'note' ? item.transcript : undefined;
+  if (transcript) {
+    return expandableText(
+      'cleanup-transcript-block',
+      'Transcript',
+      transcript,
+      (item as CleanupNote).transcriptTruncated,
+    );
+  }
+  const block = document.createElement('div');
+  block.className = 'cleanup-transcript';
+  const text = document.createElement('p');
+  text.className = 'cleanup-transcript-text is-missing';
+  text.textContent =
+    item.kind === 'recording' && item.transcribing
+      ? 'Transcribing…'
+      : item.empty
+        ? 'Transcript came back empty.'
+        : 'Not transcribed yet.';
+  block.appendChild(text);
+  return block;
+}
+
+// Opens the whole saved note over the dialog; closing it returns here.
+async function openNote(item: CleanupNote): Promise<void> {
+  try {
+    const result = await window.electronAPI.getSavedNote(item.folderPath);
+    if (!result.success || !result.data) throw new Error('unavailable');
+    showSavedTranscript('', item.title, result.data, item.id);
+  } catch {
+    showToast('Unable to open this note', 'error');
+  }
 }
 
 export function setupSessionCleanup(): void {
@@ -258,7 +298,21 @@ async function openCleanupDialog(): Promise<void> {
         reason.textContent = `AI: ${item.reason}`;
         info.appendChild(reason);
       }
+      if (item.kind === 'note' && item.summary) {
+        info.appendChild(expandableText('cleanup-summary', 'Summary', item.summary));
+      }
       info.appendChild(transcriptBlock(item));
+      if (item.kind === 'note') {
+        const open = document.createElement('button');
+        open.type = 'button';
+        open.className = 'config-link-button cleanup-open';
+        open.textContent = 'Open note';
+        open.setAttribute('aria-label', `Open the whole note ${item.title}`);
+        open.addEventListener('click', () => {
+          void openNote(item);
+        });
+        info.appendChild(open);
+      }
       li.appendChild(info);
       // A long recording never transcribed may be a whole meeting: it gets no
       // Delete until it has been transcribed and checked.

@@ -8,6 +8,7 @@ import {
   OPUS_BYTES_PER_SECOND,
   TRANSCRIPT_PREVIEW_CHARS,
   buildJudgeMaterial,
+  countSpeakers,
   estimateDurationSeconds,
   isNoteId,
   scanCleanup,
@@ -100,6 +101,14 @@ describe('buildJudgeMaterial', () => {
   });
 });
 
+describe('countSpeakers', () => {
+  it('counts distinct speaker labels in the shapes transcripts use', () => {
+    assert.equal(countSpeakers('참가자1: 안녕\n참가자2: 네\n참가자1: 그럼'), 2);
+    assert.equal(countSpeakers('[참가자 3]: hi\nSpeaker 1: yes\nspeaker1: again'), 2);
+    assert.equal(countSpeakers('참가자 3명이 왔다.\nno labels here'), 0);
+  });
+});
+
 describe('isNoteId', () => {
   it('accepts only plain folder names', () => {
     assert.equal(isNoteId('2026-01-01T00-00-00-000Z_Weekly'), true);
@@ -187,6 +196,12 @@ describe('scanCleanup', () => {
       assert.equal(tv.transcriptTruncated, true);
       assert.equal(tv.transcript?.length, TRANSCRIPT_PREVIEW_CHARS);
       assert.equal(tv.generationId, 'gen-1');
+      // What the row shows besides the transcript, to decide on.
+      assert.equal(tv.summary, 'A summary.');
+      assert.equal(tv.transcriptChars, 'TV sound '.repeat(3000).trim().length);
+      assert.equal(tv.speakers, 0);
+      assert.equal(tv.durationSeconds, undefined);
+      assert.equal(tv.folderPath, path.join(root, 'transcriptions', '2026-01-02T00-00-00-000Z_TV'));
       assert.equal(notes[1].empty, true);
       assert.equal(notes[1].transcript, undefined);
       // Long is not judged yet; its audio belongs to it, so it is not a

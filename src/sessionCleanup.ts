@@ -33,6 +33,7 @@ export interface CleanupNote {
   kind: 'note';
   /** Folder name under transcriptions/. */
   id: string;
+  folderPath: string;
   title: string;
   createdAt: string;
   generationId: string | null;
@@ -43,6 +44,14 @@ export interface CleanupNote {
   empty: boolean;
   /** The AI verdict, when it said there is nothing worth keeping. */
   reason?: string;
+  /** The summary written when it was transcribed, capped at SUMMARY_PREVIEW_CHARS. */
+  summary?: string;
+  /** Estimated from the local audio's size (64 kbps Opus), when it is here. */
+  durationSeconds?: number;
+  /** Length of the whole transcript, not just the preview. */
+  transcriptChars: number;
+  /** Distinct speaker labels (참가자N / Speaker N) in the transcript. */
+  speakers: number;
   hasNotes: boolean;
   /** The note's audio is on this device (otherwise only in Drive, or gone). */
   audioLocal: boolean;
@@ -102,6 +111,18 @@ export interface CleanupScan {
 
 /** Most transcript text sent to the dialog per note. */
 export const TRANSCRIPT_PREVIEW_CHARS = 4000;
+/** Most summary text sent to the dialog per note. */
+export const SUMMARY_PREVIEW_CHARS = 800;
+
+const SPEAKER_LABEL = /^\s*(?:\[)?(참가자\s*\d+|speaker\s*\d+)(?:\])?\s*:/gim;
+
+export function countSpeakers(transcript: string): number {
+  const ids = new Set<string>();
+  for (const match of transcript.matchAll(SPEAKER_LABEL)) {
+    ids.add(match[1].replace(/\s+/g, '').toLowerCase());
+  }
+  return ids.size;
+}
 
 // The app records Opus/WebM at 64 kbps (8000 bytes per second). Used only to
 // show an approximate length for recordings that were never transcribed.
@@ -383,19 +404,38 @@ export function toCleanupNote(
   opts: Pick<CleanupScanOptions, 'recordingsDir' | 'isBusyAudio'>,
 ): CleanupNote {
   const audio = localAudioOf(note, opts.recordingsDir);
-  const audioLocal = audio !== undefined && fs.existsSync(audio);
+  let audioSize: number | undefined;
+  if (audio !== undefined) {
+    try {
+      audioSize = fs.statSync(audio).size;
+    } catch {
+      // Not on this device.
+    }
+  }
+  const audioLocal = audioSize !== undefined;
+  const durationSeconds =
+    audio !== undefined && audioSize !== undefined
+      ? estimateDurationSeconds(audioSize, path.extname(audio))
+      : undefined;
+  const text = (note.transcript ?? '').trim();
+  const summary = (note.summary ?? '').trim();
   // Checked by path even when the audio is only in Drive: a regenerate or
   // merge that downloads it first is keyed by that path.
   const busy = audio !== undefined && opts.isBusyAudio(audio);
   return {
     kind: 'note',
     id: note.id,
+    folderPath: note.folderPath,
     title: note.title,
     createdAt: note.createdAt,
     generationId: note.generationId,
-    ...preview((note.transcript ?? '').trim()),
+    ...preview(text),
     empty: state.empty,
     ...(state.reason !== undefined ? { reason: state.reason } : {}),
+    ...(summary ? { summary: summary.slice(0, SUMMARY_PREVIEW_CHARS) } : {}),
+    ...(durationSeconds !== undefined ? { durationSeconds } : {}),
+    transcriptChars: text.length,
+    speakers: countSpeakers(text),
     hasNotes: note.hasNotes,
     audioLocal,
     ...(busy ? { busy } : {}),

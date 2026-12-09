@@ -311,7 +311,10 @@ test('Clean up checks notes with AI and deletes each one on its own', async () =
     await expect(dialog).toHaveJSProperty('open', true);
     const deletes = dialog.getByRole('button', { name: /^Delete / });
     const rowText = (title: string) =>
-      dialog.locator('li').filter({ hasText: title }).locator('.cleanup-transcript-text');
+      dialog
+        .locator('li')
+        .filter({ hasText: title })
+        .locator('.cleanup-transcript:not(.cleanup-summary) .cleanup-transcript-text');
     // Without AI: the empty transcript and the recording never transcribed.
     await expect(deletes).toHaveCount(2);
     await expect(rowText('Silent')).toHaveText('Transcript came back empty.');
@@ -380,7 +383,10 @@ test('Clean up transcribes recordings one by one and checks each new note with A
     await page.locator('#cleanupRecordingsButton').click();
     const dialog = page.locator('#cleanupModal');
     const rowText = (title: string) =>
-      dialog.locator('li').filter({ hasText: title }).locator('.cleanup-transcript-text');
+      dialog
+        .locator('li')
+        .filter({ hasText: title })
+        .locator('.cleanup-transcript:not(.cleanup-summary) .cleanup-transcript-text');
     await expect(rowText('Ping')).toHaveText('Not transcribed yet.');
     const transcribeAll = page.locator('#cleanupTranscribeAll');
     await expect(transcribeAll).toHaveText('Transcribe 2 not yet transcribed');
@@ -392,6 +398,21 @@ test('Clean up transcribes recordings one by one and checks each new note with A
     // Ping says nothing worth keeping and stays listed with what was said;
     // Tap's note was judged worth keeping and left the list.
     await expect(rowText('Ping')).toHaveText('Speaker 1: Hello from Ping.');
+    // Enough to decide on: length, speakers, the saved summary, and the
+    // whole note one click away.
+    const pingRow = dialog.locator('li').filter({ hasText: 'Ping' });
+    await expect(pingRow.locator('.merge-list-item-meta')).toContainText('about 4s');
+    await expect(pingRow.locator('.merge-list-item-meta')).toContainText('1 speaker');
+    await expect(pingRow.locator('.cleanup-summary .cleanup-transcript-text')).toHaveText(
+      'Short check.',
+    );
+    await pingRow.getByRole('button', { name: 'Open the whole note Ping' }).click();
+    await expect(page.locator('#summary')).toContainText('Short check.');
+    await page.evaluate(() => {
+      const dialogs = Array.from(document.querySelectorAll<HTMLDialogElement>('dialog[open]'));
+      dialogs.find((d) => d.id !== 'cleanupModal')?.close();
+    });
+    await expect(dialog).toHaveJSProperty('open', true);
     await expect(dialog.locator('.cleanup-reason')).toHaveText(['AI: Only background sound.']);
     await expect(dialog.locator('li').filter({ hasText: 'Tap' })).toHaveCount(0);
     await expect(transcribeAll).toBeHidden();
