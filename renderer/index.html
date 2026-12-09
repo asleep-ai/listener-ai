@@ -294,15 +294,12 @@
           <button type="button" class="close" id="configClose" aria-label="Close">&times;</button>
         </div>
         <div class="config-tabs" role="tablist" aria-label="Settings sections">
-          <button type="button" class="config-tab is-active" data-tab="ai" role="tab" id="config-tab-ai" aria-controls="config-pane-ai" aria-selected="true">
-            AI connection
+          <button type="button" class="config-tab is-active" data-tab="summary" role="tab" id="config-tab-summary" aria-controls="config-pane-summary" aria-selected="true">
+            Summary
             <span class="config-tab-badge" id="configAiRequiredBadge">Required</span>
           </button>
           <button type="button" class="config-tab" data-tab="transcription" role="tab" id="config-tab-transcription" aria-controls="config-pane-transcription" aria-selected="false" tabindex="-1">
             Transcription
-          </button>
-          <button type="button" class="config-tab" data-tab="summary" role="tab" id="config-tab-summary" aria-controls="config-pane-summary" aria-selected="false" tabindex="-1">
-            Summary
           </button>
           <button type="button" class="config-tab" data-tab="recording" role="tab" id="config-tab-recording" aria-controls="config-pane-recording" aria-selected="false" tabindex="-1">
             Recording
@@ -315,153 +312,63 @@
           </button>
         </div>
         <div class="config-body">
-          <section class="config-pane is-active" id="config-pane-ai" data-pane="ai" role="tabpanel" aria-labelledby="config-tab-ai">
-            <p class="config-pane-hint">Connect the accounts and API keys Listener.AI uses; keys for services you stop using stay saved.</p>
+          <section class="config-pane is-active" id="config-pane-summary" data-pane="summary" role="tabpanel" aria-labelledby="config-tab-summary">
+            <p class="config-pane-hint">Choose who writes summaries, connect it, and tune its model and prompt.</p>
             <div id="legacyCodexNotice" class="config-notice is-warning" role="status" hidden>
               Codex sign-in is no longer supported. Your old Codex settings were kept but are not used, and the old sign-in is not reused.
               To use your ChatGPT plan, select Continue with ChatGPT below. Recording transcription needs its own provider.
             </div>
-            <div class="form-group">
-              <label for="aiProvider">Summary provider</label>
-              <select id="aiProvider" aria-describedby="aiProviderHelp">
-                <option value="gemini">Gemini API</option>
-                <option value="chatgpt">ChatGPT plan (Sign in with ChatGPT)</option>
-              </select>
-              <small id="aiProviderHelp">Writes summaries, titles, and action items, runs quality checks and report regeneration, and answers Ask Listener. Choose its model and prompt in <button type="button" class="config-link-button" data-goto="summaryPrompt">Summary</button>, and how recordings and live captions are transcribed in <button type="button" class="config-link-button" data-goto="transcriptionProvider">Transcription</button>.</small>
-            </div>
-            <fieldset class="config-subgroup" data-provider="gemini">
-              <legend>Gemini</legend>
-              <p class="config-usage" id="geminiUsage"></p>
-              <div class="form-group">
-                <label for="geminiApiKey">API key</label>
-                <input type="password" id="geminiApiKey" placeholder="Enter your Gemini API key" aria-describedby="geminiApiKeyError geminiApiKeyHelp">
-                <p class="config-field-error" id="geminiApiKeyError" hidden></p>
-                <small id="geminiApiKeyHelp">Get a key from <a href="https://makersuite.google.com/app/apikey" target="_blank">Google AI Studio</a>.</small>
-              </div>
-            </fieldset>
-            <fieldset class="config-subgroup" data-provider="chatgpt">
-              <legend>ChatGPT</legend>
-              <p class="config-usage" id="chatgptUsage"></p>
-              <div class="chatgpt-card" id="chatgptCard" aria-busy="false">
-                <p id="chatgptStatus" class="chatgpt-status" role="status" aria-live="polite">Not connected</p>
-                <p id="chatgptPlanBadge" class="chatgpt-plan-badge" hidden></p>
-                <div class="oauth-row chatgpt-actions">
-                  <button type="button" id="chatgptLogin" class="chatgpt-primary-button">Continue with ChatGPT</button>
-                  <button type="button" id="chatgptCancelLogin" class="reset-prompt-button" hidden>Cancel sign-in</button>
-                  <button type="button" id="chatgptLogout" class="reset-prompt-button" hidden>Sign out</button>
-                </div>
-                <div class="form-group chatgpt-profile-group" id="chatgptProfileGroup" hidden>
-                  <label for="chatgptProfile">Account or workspace</label>
-                  <div class="oauth-row">
-                    <select id="chatgptProfile"></select>
-                    <button type="button" id="chatgptAddProfile" class="reset-prompt-button">Add account</button>
-                  </div>
-                  <small>Each account or workspace signs in separately. Switching applies to new jobs only.</small>
-                </div>
-                <div id="chatgptNotice" class="config-notice" role="status" aria-live="polite" hidden>
-                  <span id="chatgptNoticeText"></span>
-                  <div class="oauth-row" id="chatgptNoticeActions" hidden>
-                    <button type="button" id="chatgptNoticeManageUsage" class="chatgpt-primary-button">Manage usage</button>
-                  </div>
-                </div>
-                <small>Opens your browser to sign in to OpenAI. Plan usage works with ChatGPT Plus and Pro and shares your plan's usage limits with your other apps. Listener.AI never sees your password, and your sign-in tokens stay in the app's main process.</small>
-              </div>
-            </fieldset>
             <fieldset class="config-subgroup">
-              <legend>OpenAI</legend>
-              <p class="config-usage" id="openaiUsage"></p>
+              <legend>Provider</legend>
               <div class="form-group">
-                <label for="openaiApiKey">API key <span class="config-optional">optional</span></label>
-                <input type="password" id="openaiApiKey" placeholder="sk-..." aria-describedby="openaiUsage openaiApiKeyHelp">
-                <small id="openaiApiKeyHelp">A standard OpenAI API key from <a href="https://platform.openai.com/api-keys" target="_blank">platform.openai.com</a>, billed to your OpenAI API account. ChatGPT sign-in does not cover these calls. Used for OpenAI recording transcription and OpenAI Realtime live captions.</small>
-              </div>
-            </fieldset>
-            <fieldset class="config-subgroup">
-              <legend>Soniox</legend>
-              <p class="config-usage" id="sonioxUsage"></p>
-              <div class="form-group">
-                <label for="sonioxApiKey">API key <span class="config-optional">optional</span></label>
-                <input type="password" id="sonioxApiKey" placeholder="Enter your Soniox API key" aria-describedby="sonioxUsage sonioxApiKeyHelp">
-                <small id="sonioxApiKeyHelp">Needed only when transcription or live captions use Soniox. Requires a separate account at <a href="https://console.soniox.com" target="_blank">console.soniox.com</a>, billed by Soniox at about $0.10/hour for recordings and $0.12/hour for live captions.</small>
-              </div>
-            </fieldset>
-          </section>
-
-          <section class="config-pane" id="config-pane-transcription" data-pane="transcription" role="tabpanel" aria-labelledby="config-tab-transcription" hidden>
-            <p class="config-pane-hint">Choose who transcribes recordings and live captions; their keys live in <button type="button" class="config-link-button" data-goto="aiProvider">AI connection</button>.</p>
-            <fieldset class="config-subgroup">
-              <legend>Recorded files</legend>
-              <div class="form-group">
-                <label for="transcriptionProvider">Transcription service</label>
-                <select id="transcriptionProvider" aria-describedby="transcriptionProviderHelp transcriptionProviderNotice">
-                  <option value="auto">Follow summary provider (Gemini only)</option>
-                  <option value="gemini">Gemini</option>
-                  <option value="openai">OpenAI API (billed to your API key)</option>
-                  <option value="soniox">Soniox (stt-async-v5)</option>
+                <label for="aiProvider">Summary provider</label>
+                <select id="aiProvider" aria-describedby="aiProviderHelp">
+                  <option value="gemini">Gemini API</option>
+                  <option value="chatgpt">ChatGPT plan (Sign in with ChatGPT)</option>
                 </select>
-                <small id="transcriptionProviderHelp">Turns finished recordings into transcripts. Summaries always use the summary provider. ChatGPT sign-in cannot transcribe audio, so with the ChatGPT plan choose Gemini, OpenAI API, or Soniox here.</small>
-                <div id="transcriptionProviderNotice" class="config-notice" role="status" aria-live="polite" hidden></div>
+                <small id="aiProviderHelp">Writes summaries, titles, and action items and runs quality checks and report regeneration. It also powers Ask Listener.</small>
               </div>
-              <div class="form-group" data-batch-provider="gemini">
-                <div class="prompt-label-row">
-                  <label for="geminiFlashModelSelect">Gemini transcription model <span class="config-optional">optional</span></label>
-                  <button type="button" id="resetGeminiFlashModel" class="reset-prompt-button">Reset to Default</button>
-                </div>
-                <select id="geminiFlashModelSelect" aria-describedby="geminiFlashModelHelp"></select>
-                <input type="text" id="geminiFlashModel" placeholder="gemini-2.5-flash" aria-label="Custom Gemini transcription model" hidden>
-                <small id="geminiFlashModelHelp">Transcribes recordings when Gemini is the transcription service. With Gemini summaries it also translates live captions.</small>
-              </div>
-              <div class="form-group" data-batch-provider="openai">
-                <div class="prompt-label-row">
-                  <label for="openaiTranscriptionModelSelect">OpenAI transcription model <span class="config-optional">optional</span></label>
-                  <button type="button" id="resetOpenaiTranscriptionModel" class="reset-prompt-button">Reset to Default</button>
-                </div>
-                <select id="openaiTranscriptionModelSelect" aria-describedby="openaiTranscriptionModelHelp"></select>
-                <input type="text" id="openaiTranscriptionModel" placeholder="gpt-4o-transcribe-diarize" aria-label="Custom OpenAI transcription model" hidden>
-                <small id="openaiTranscriptionModelHelp">Default: gpt-4o-transcribe-diarize, which labels speakers. Other models do not label speakers but can use your Known Words.</small>
-              </div>
-            </fieldset>
-            <fieldset class="config-subgroup">
-              <legend>Live captions</legend>
-              <div class="form-group">
-                <label for="liveSttProvider">Live caption service</label>
-                <select id="liveSttProvider" aria-describedby="liveSttProviderHelp liveProviderNotice">
-                  <option value="auto">Auto (OpenAI key, Gemini Live, then fallback)</option>
-                  <option value="openai">OpenAI Realtime</option>
-                  <option value="gemini">Gemini Live</option>
-                  <option value="soniox">Soniox (stt-rt-v5)</option>
-                  <option value="chunked">12s fallback</option>
-                </select>
-                <small id="liveSttProviderHelp">Used only while recording. Auto tries an OpenAI key first, then Gemini Live, then 12-second chunks.</small>
-                <div id="liveProviderNotice" class="config-notice" role="status" aria-live="polite" hidden></div>
-              </div>
-              <div class="form-group">
-                <label for="liveSttLanguage">Spoken language <span class="config-optional">optional</span></label>
-                <input type="text" id="liveSttLanguage" placeholder="auto, en, ko, ja" aria-describedby="liveSttLanguageHelp">
-                <small id="liveSttLanguageHelp">A hint for the language being spoken. Leave empty to detect it automatically.</small>
-              </div>
-              <div class="form-group">
-                <label for="liveTranslationLanguage">Translate captions into <span class="config-optional">optional</span></label>
-                <input type="text" id="liveTranslationLanguage" placeholder="ko" aria-describedby="liveTranslationLanguageHelp">
-                <small id="liveTranslationLanguageHelp">A BCP-47 language code such as ko, en, or ja. Default: ko.</small>
+              <div class="config-credential-slot" data-credential-slot="summary">
+                <fieldset class="config-subgroup config-credential" data-provider="gemini">
+                  <legend>Gemini</legend>
+                  <p class="config-usage" id="geminiUsage"></p>
+                  <div class="form-group">
+                    <label for="geminiApiKey">API key</label>
+                    <input type="password" id="geminiApiKey" placeholder="Enter your Gemini API key" aria-describedby="geminiApiKeyError geminiApiKeyHelp">
+                    <p class="config-field-error" id="geminiApiKeyError" hidden></p>
+                    <small id="geminiApiKeyHelp">Get a key from <a href="https://makersuite.google.com/app/apikey" target="_blank">Google AI Studio</a>.</small>
+                  </div>
+                </fieldset>
+                <fieldset class="config-subgroup config-credential" data-provider="chatgpt">
+                  <legend>ChatGPT</legend>
+                  <p class="config-usage" id="chatgptUsage"></p>
+                  <div class="chatgpt-card" id="chatgptCard" aria-busy="false">
+                    <p id="chatgptStatus" class="chatgpt-status" role="status" aria-live="polite">Not connected</p>
+                    <p id="chatgptPlanBadge" class="chatgpt-plan-badge" hidden></p>
+                    <div class="oauth-row chatgpt-actions">
+                      <button type="button" id="chatgptLogin" class="chatgpt-primary-button">Continue with ChatGPT</button>
+                      <button type="button" id="chatgptCancelLogin" class="reset-prompt-button" hidden>Cancel sign-in</button>
+                      <button type="button" id="chatgptLogout" class="reset-prompt-button" hidden>Sign out</button>
+                    </div>
+                    <div class="form-group chatgpt-profile-group" id="chatgptProfileGroup" hidden>
+                      <label for="chatgptProfile">Account or workspace</label>
+                      <div class="oauth-row">
+                        <select id="chatgptProfile"></select>
+                        <button type="button" id="chatgptAddProfile" class="reset-prompt-button">Add account</button>
+                      </div>
+                      <small>Each account or workspace signs in separately. Switching applies to new jobs only.</small>
+                    </div>
+                    <div id="chatgptNotice" class="config-notice" role="status" aria-live="polite" hidden>
+                      <span id="chatgptNoticeText"></span>
+                      <div class="oauth-row" id="chatgptNoticeActions" hidden>
+                        <button type="button" id="chatgptNoticeManageUsage" class="chatgpt-primary-button">Manage usage</button>
+                      </div>
+                    </div>
+                    <small>Opens your browser to sign in to OpenAI. Plan usage works with ChatGPT Plus and Pro and shares your plan's usage limits with your other apps. Listener.AI never sees your password, and your sign-in tokens stay in the app's main process.</small>
+                  </div>
+                </fieldset>
               </div>
             </fieldset>
-            <fieldset class="config-subgroup">
-              <legend>Vocabulary</legend>
-              <div class="form-group">
-                <label for="knownWordsField">Known words <span class="config-optional">optional</span></label>
-                <div class="chip-input" id="knownWordsChips">
-                  <input type="text" id="knownWordsField" class="chip-input-field"
-                         placeholder="Type a term, press comma or Enter"
-                         autocomplete="off" spellcheck="false" aria-describedby="knownWordsHelp">
-                </div>
-                <small id="knownWordsHelp">Names, products, and jargon the transcript should spell correctly. Press <kbd>,</kbd> or <kbd>Enter</kbd> to add; Backspace removes the last one.</small>
-              </div>
-            </fieldset>
-          </section>
-
-          <section class="config-pane" id="config-pane-summary" data-pane="summary" role="tabpanel" aria-labelledby="config-tab-summary" hidden>
-            <p class="config-pane-hint">Choose the model and instructions that write summaries, titles, and action items; the provider is set in <button type="button" class="config-link-button" data-goto="aiProvider">AI connection</button>.</p>
             <fieldset class="config-subgroup">
               <legend>Model</legend>
               <div data-summary-provider="gemini">
@@ -507,6 +414,102 @@
                 </div>
                 <textarea id="summaryPrompt" rows="10" placeholder="Enter your custom summary prompt..." aria-describedby="summaryPromptHelp"></textarea>
                 <small id="summaryPromptHelp">Instructions sent with every summary request. Keep the JSON response fields described in the default prompt.</small>
+              </div>
+            </fieldset>
+          </section>
+
+          <section class="config-pane" id="config-pane-transcription" data-pane="transcription" role="tabpanel" aria-labelledby="config-tab-transcription" hidden>
+            <p class="config-pane-hint">Choose who transcribes recordings and live captions, connect each service, and tune it.</p>
+            <fieldset class="config-subgroup">
+              <legend>Recorded files</legend>
+              <div class="form-group">
+                <label for="transcriptionProvider">Transcription service</label>
+                <select id="transcriptionProvider" aria-describedby="transcriptionProviderHelp transcriptionProviderNotice">
+                  <option value="auto">Follow summary provider (Gemini only)</option>
+                  <option value="gemini">Gemini</option>
+                  <option value="openai">OpenAI API (billed to your API key)</option>
+                  <option value="soniox">Soniox (stt-async-v5)</option>
+                </select>
+                <small id="transcriptionProviderHelp">Turns finished recordings into transcripts. Summaries always use the summary provider. ChatGPT sign-in cannot transcribe audio, so with the ChatGPT plan choose Gemini, OpenAI API, or Soniox here.</small>
+                <div id="transcriptionProviderNotice" class="config-notice" role="status" aria-live="polite" hidden></div>
+              </div>
+              <div class="config-credential-slot" data-credential-slot="transcription">
+                <fieldset class="config-subgroup config-credential" data-provider="openai">
+                  <legend>OpenAI</legend>
+                  <p class="config-usage" id="openaiUsage"></p>
+                  <div class="form-group">
+                    <label for="openaiApiKey">API key</label>
+                    <input type="password" id="openaiApiKey" placeholder="sk-..." aria-describedby="openaiUsage openaiApiKeyHelp">
+                    <small id="openaiApiKeyHelp">A standard OpenAI API key from <a href="https://platform.openai.com/api-keys" target="_blank">platform.openai.com</a>, billed to your OpenAI API account. ChatGPT sign-in does not cover these calls. Used for OpenAI recording transcription and OpenAI Realtime live captions.</small>
+                  </div>
+                </fieldset>
+                <fieldset class="config-subgroup config-credential" data-provider="soniox">
+                  <legend>Soniox</legend>
+                  <p class="config-usage" id="sonioxUsage"></p>
+                  <div class="form-group">
+                    <label for="sonioxApiKey">API key</label>
+                    <input type="password" id="sonioxApiKey" placeholder="Enter your Soniox API key" aria-describedby="sonioxUsage sonioxApiKeyHelp">
+                    <small id="sonioxApiKeyHelp">Needed only when transcription or live captions use Soniox. Requires a separate account at <a href="https://console.soniox.com" target="_blank">console.soniox.com</a>, billed by Soniox at about $0.10/hour for recordings and $0.12/hour for live captions.</small>
+                  </div>
+                </fieldset>
+              </div>
+              <div class="config-credential-refs" data-credential-refs="transcription" hidden></div>
+              <div class="form-group" data-batch-provider="gemini">
+                <div class="prompt-label-row">
+                  <label for="geminiFlashModelSelect">Gemini transcription model <span class="config-optional">optional</span></label>
+                  <button type="button" id="resetGeminiFlashModel" class="reset-prompt-button">Reset to Default</button>
+                </div>
+                <select id="geminiFlashModelSelect" aria-describedby="geminiFlashModelHelp"></select>
+                <input type="text" id="geminiFlashModel" placeholder="gemini-2.5-flash" aria-label="Custom Gemini transcription model" hidden>
+                <small id="geminiFlashModelHelp">Transcribes recordings when Gemini is the transcription service. With Gemini summaries it also translates live captions.</small>
+              </div>
+              <div class="form-group" data-batch-provider="openai">
+                <div class="prompt-label-row">
+                  <label for="openaiTranscriptionModelSelect">OpenAI transcription model <span class="config-optional">optional</span></label>
+                  <button type="button" id="resetOpenaiTranscriptionModel" class="reset-prompt-button">Reset to Default</button>
+                </div>
+                <select id="openaiTranscriptionModelSelect" aria-describedby="openaiTranscriptionModelHelp"></select>
+                <input type="text" id="openaiTranscriptionModel" placeholder="gpt-4o-transcribe-diarize" aria-label="Custom OpenAI transcription model" hidden>
+                <small id="openaiTranscriptionModelHelp">Default: gpt-4o-transcribe-diarize, which labels speakers. Other models do not label speakers but can use your Known Words.</small>
+              </div>
+            </fieldset>
+            <fieldset class="config-subgroup">
+              <legend>Live captions</legend>
+              <div class="form-group">
+                <label for="liveSttProvider">Live caption service</label>
+                <select id="liveSttProvider" aria-describedby="liveSttProviderHelp liveProviderNotice">
+                  <option value="auto">Auto (OpenAI key, Gemini Live, then fallback)</option>
+                  <option value="openai">OpenAI Realtime</option>
+                  <option value="gemini">Gemini Live</option>
+                  <option value="soniox">Soniox (stt-rt-v5)</option>
+                  <option value="chunked">12s fallback</option>
+                </select>
+                <small id="liveSttProviderHelp">Used only while recording. Auto tries an OpenAI key first, then Gemini Live, then 12-second chunks.</small>
+                <div id="liveProviderNotice" class="config-notice" role="status" aria-live="polite" hidden></div>
+              </div>
+              <div class="config-credential-slot" data-credential-slot="live"></div>
+              <div class="config-credential-refs" data-credential-refs="live" hidden></div>
+              <div class="form-group">
+                <label for="liveSttLanguage">Spoken language <span class="config-optional">optional</span></label>
+                <input type="text" id="liveSttLanguage" placeholder="auto, en, ko, ja" aria-describedby="liveSttLanguageHelp">
+                <small id="liveSttLanguageHelp">A hint for the language being spoken. Leave empty to detect it automatically.</small>
+              </div>
+              <div class="form-group">
+                <label for="liveTranslationLanguage">Translate captions into <span class="config-optional">optional</span></label>
+                <input type="text" id="liveTranslationLanguage" placeholder="ko" aria-describedby="liveTranslationLanguageHelp">
+                <small id="liveTranslationLanguageHelp">A BCP-47 language code such as ko, en, or ja. Default: ko.</small>
+              </div>
+            </fieldset>
+            <fieldset class="config-subgroup">
+              <legend>Vocabulary</legend>
+              <div class="form-group">
+                <label for="knownWordsField">Known words <span class="config-optional">optional</span></label>
+                <div class="chip-input" id="knownWordsChips">
+                  <input type="text" id="knownWordsField" class="chip-input-field"
+                         placeholder="Type a term, press comma or Enter"
+                         autocomplete="off" spellcheck="false" aria-describedby="knownWordsHelp">
+                </div>
+                <small id="knownWordsHelp">Names, products, and jargon the transcript should spell correctly. Press <kbd>,</kbd> or <kbd>Enter</kbd> to add; Backspace removes the last one.</small>
               </div>
             </fieldset>
           </section>

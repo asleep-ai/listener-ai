@@ -1297,6 +1297,31 @@ h1 {
   letter-spacing: 0.04em;
 }
 
+/* A credential shown inside the feature that uses it ("connect it"). */
+.config-credential {
+  background-color: #f8fafc;
+  border-color: #e2e8f0;
+  padding: 12px 14px 2px;
+}
+
+.config-credential legend {
+  text-transform: none;
+  letter-spacing: 0;
+  font-size: 13px;
+}
+
+/* A later feature pointing at a credential shown elsewhere. */
+.config-credential-ref {
+  margin: 0 0 14px;
+  color: #475569;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.config-credential-refs[hidden] {
+  display: none;
+}
+
 .config-optional {
   display: inline-block;
   margin-left: 6px;

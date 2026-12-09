@@ -30,7 +30,14 @@ import {
 import { diffConfigPayload } from '../../src/configDiff';
 import { DEFAULT_GLOBAL_SHORTCUT } from '../../src/configKeys';
 import {
+  CREDENTIAL_FALLBACK_SLOT,
+  CREDENTIALS,
+  type Credential,
+  type CredentialReference,
+  type CredentialSlot,
   type CredentialUse,
+  type ProviderChoices,
+  credentialPlacement,
   credentialUsage,
   describeCredentialUse,
 } from '../../src/settingsVisibility';
@@ -89,7 +96,6 @@ let settingsBaseline: ConfigPayload = {};
 // The backend sends resolved defaults, so an explicit stored default is
 // indistinguishable from an unset value. A Reset click must still clear it.
 const resetSettingsKeys = new Set<keyof ConfigPayload>();
-let aiPane: HTMLElement | null = null;
 let aiRequiredBadge: HTMLElement | null = null;
 
 // Shapes come from the preload bridge so this module tracks the main-process
@@ -597,8 +603,8 @@ function readTranscriptionProvider(): TranscriptionProvider {
   return normalizeTranscriptionProvider(transcriptionProviderSelect?.value);
 }
 
-// A notice that names a missing credential links straight to it: credentials
-// live on the AI connection tab while the choices that need them are here.
+// A notice that names a missing credential links straight to its input,
+// wherever the current choices placed it.
 type NoticeLink = { target: string; label: string };
 
 function renderNotice(el: HTMLElement, text: string, link?: NoticeLink): void {
@@ -671,10 +677,10 @@ function transcriptionProviderProblem(): string {
     return 'Recording transcription is off: ChatGPT sign-in cannot transcribe audio. Summaries, report regeneration, and Ask Listener still work on existing transcripts. To transcribe recordings, choose Gemini, OpenAI API, or Soniox.';
   }
   if (provider === 'openai' && (openaiApiKeyInput?.value.trim() ?? '').length === 0) {
-    return 'OpenAI transcription needs an OpenAI API key, saved under AI connection and billed to your OpenAI API account, not your ChatGPT plan. Add one or choose another service.';
+    return 'OpenAI transcription needs an OpenAI API key, billed to your OpenAI API account, not your ChatGPT plan. Add one or choose another service.';
   }
   if (provider === 'soniox' && (sonioxApiKeyInput?.value.trim() ?? '').length === 0) {
-    return 'Soniox transcription needs a Soniox API key, saved under AI connection. Add one or choose another service.';
+    return 'Soniox transcription needs a Soniox API key. Add one or choose another service.';
   }
   return '';
 }
@@ -710,7 +716,7 @@ function updateLiveProviderNotice(): void {
     setLiveProviderNotice(
       hasSonioxKey
         ? 'Soniox realtime will handle live captions.'
-        : 'Soniox realtime needs a Soniox API key, saved under AI connection. Add one or choose another service.',
+        : 'Soniox realtime needs a Soniox API key. Add one or choose another service.',
       hasSonioxKey ? 'success' : 'warning',
       hasSonioxKey ? undefined : SONIOX_KEY_LINK,
     );
@@ -777,7 +783,7 @@ function updateLiveProviderNotice(): void {
         ? 'ChatGPT sign-in does not cover live captions. Live streaming needs an OpenAI API key or Gemini API key; otherwise use 12s fallback.'
         : 'Auto needs an OpenAI API key or Gemini API key for streaming live translation; otherwise use 12s fallback.',
       'warning',
-      { target: 'openaiApiKey', label: 'Open AI connection' },
+      OPENAI_KEY_LINK,
     );
   }
 }
@@ -809,8 +815,8 @@ export async function requireAiSetup({
     : !configCheck.transcriptionProvider && configCheck.transcriptionProviderIssue
       ? configCheck.transcriptionProviderIssue
       : configCheck.transcriptionProvider === 'soniox'
-        ? 'Transcription is set to Soniox, but no Soniox API key is saved. Add the key in Settings > AI connection, or choose another service in Settings > Transcription.'
-        : 'The selected transcription service has no credentials saved. Add them in Settings > AI connection, or choose another service in Settings > Transcription.';
+        ? 'Transcription is set to Soniox, but no Soniox API key is saved. Add the key or choose another service in Settings > Transcription.'
+        : 'The selected transcription service has no credentials saved. Add them or choose another service in Settings > Transcription.';
   // Open Settings on the exact setting that is missing.
   const focus = !configCheck.hasAiAuth
     ? configCheck.aiProvider === 'chatgpt'
@@ -942,9 +948,9 @@ export async function showConfigModal(options: ConfigModalOptions = {}): Promise
   void refreshUsageSummaryCard();
   void refreshLocalStorageReport();
 
-  // AI connection carries the required-credentials state; open there so the
-  // user sees setup status first, unless the caller names a specific setting.
-  activateConfigTab('ai');
+  // Summary carries the required-credentials state; open there so the user
+  // sees setup status first, unless the caller names a specific setting.
+  activateConfigTab('summary');
   if (configModal && !configModal.open) configModal.showModal();
   if (options.focus) goToSetting(options.focus);
 }
@@ -1066,23 +1072,91 @@ function removeKnownWord(value: string): void {
   knownWordsField?.focus();
 }
 
-// A credential section stays visible while any feature still routes through
-// it, not just the summary provider: a Gemini key can power Gemini Live or
-// file transcription while summaries run on the ChatGPT plan.
-function applyCredentialVisibility(): void {
-  if (!aiPane || !aiProviderSelect) return;
-  const usage = credentialUsage({
-    aiProvider: aiProviderSelect.value === 'chatgpt' ? 'chatgpt' : 'gemini',
+const CREDENTIAL_NAMES: Record<Credential, string> = {
+  gemini: 'Gemini API key',
+  chatgpt: 'ChatGPT sign-in',
+  openai: 'OpenAI API key',
+  soniox: 'Soniox API key',
+};
+
+// The input each reference note links to.
+const CREDENTIAL_INPUTS: Record<Credential, string> = {
+  gemini: 'geminiApiKey',
+  chatgpt: 'chatgptLogin',
+  openai: 'openaiApiKey',
+  soniox: 'sonioxApiKey',
+};
+
+const SLOT_NAMES: Record<CredentialSlot, string> = {
+  summary: 'Summary',
+  transcription: 'Recorded files',
+  live: 'Live captions',
+};
+
+function currentProviderChoices(): ProviderChoices {
+  return {
+    aiProvider: aiProviderSelect?.value === 'chatgpt' ? 'chatgpt' : 'gemini',
     // The retired-provider placeholder transcribes nothing until replaced.
     transcriptionProvider: isLegacyTranscriptionSelected()
       ? LEGACY_CODEX_PROVIDER
       : readTranscriptionProvider(),
     liveSttProvider: readLiveProvider(),
+  };
+}
+
+function credentialBlock(credential: Credential): HTMLElement | null {
+  return (
+    configModal?.querySelector<HTMLElement>(`.config-credential[data-provider="${credential}"]`) ??
+    null
+  );
+}
+
+// Moves a credential's one block into a slot. Nodes are moved, never cloned,
+// so ids, labels, and typed values stay with the input.
+function placeCredential(credential: Credential, slot: CredentialSlot): void {
+  const block = credentialBlock(credential);
+  const container = configModal?.querySelector<HTMLElement>(`[data-credential-slot="${slot}"]`);
+  if (!block || !container) return;
+  if (block.parentElement !== container) container.appendChild(block);
+  block.hidden = false;
+}
+
+function renderCredentialReferences(references: CredentialReference[]): void {
+  configModal?.querySelectorAll<HTMLElement>('[data-credential-refs]').forEach((container) => {
+    container.replaceChildren();
+    for (const ref of references) {
+      if (ref.slot !== container.dataset.credentialRefs) continue;
+      const note = document.createElement('p');
+      note.className = 'config-credential-ref';
+      const link = document.createElement('button');
+      link.type = 'button';
+      link.className = 'config-link-button';
+      link.dataset.goto = CREDENTIAL_INPUTS[ref.credential];
+      link.textContent = `${CREDENTIAL_NAMES[ref.credential]} in ${SLOT_NAMES[ref.home]}`;
+      note.append('Uses the ', link, '.');
+      container.append(note);
+    }
+    container.hidden = container.childElementCount === 0;
   });
-  aiPane.querySelectorAll<HTMLElement>('.config-subgroup[data-provider]').forEach((sg) => {
-    const provider = sg.dataset.provider === 'chatgpt' ? 'chatgpt' : 'gemini';
-    sg.hidden = usage[provider].length === 0;
-  });
+}
+
+// Each credential is shown once, next to the first feature that uses it
+// (credentialPlacement), and later features link to it. A credential no
+// feature uses is hidden; its value stays in the form and is still saved.
+function applyCredentialVisibility(): void {
+  if (!configModal || !aiProviderSelect) return;
+  const choices = currentProviderChoices();
+  const usage = credentialUsage(choices);
+  const placement = credentialPlacement(choices);
+  for (const credential of CREDENTIALS) {
+    const slot = placement.home[credential];
+    if (slot) placeCredential(credential, slot);
+    else {
+      const block = credentialBlock(credential);
+      if (block) block.hidden = true;
+    }
+  }
+  renderCredentialReferences(placement.references);
   const usageLines: Record<string, CredentialUse[]> = {
     geminiUsage: usage.gemini,
     chatgptUsage: usage.chatgpt,
@@ -1179,8 +1253,15 @@ function activateConfigTab(target: string): void {
 
 // Opens the tab holding `id`, scrolls it into view, and focuses it. Used by the
 // cross-tab links and by callers that open Settings for one missing setting.
+// A credential the current choices leave hidden is shown in its fallback slot
+// first, so a caller asking for a missing key always lands on its input.
 function goToSetting(id: string): void {
   const el = document.getElementById(id);
+  const block = el?.closest<HTMLElement>('.config-credential[data-provider]');
+  if (block?.hidden) {
+    const credential = CREDENTIALS.find((c) => c === block.dataset.provider);
+    if (credential) placeCredential(credential, CREDENTIAL_FALLBACK_SLOT[credential]);
+  }
   const pane = el?.closest<HTMLElement>('.config-pane');
   if (!el || !pane?.dataset.pane) return;
   activateConfigTab(pane.dataset.pane);
@@ -1226,7 +1307,6 @@ export function setupConfigModal(): void {
   configModal = document.getElementById('configModal') as HTMLDialogElement | null;
   if (configModal) {
     setupConfigTabs(configModal);
-    aiPane = configModal.querySelector<HTMLElement>('.config-pane[data-pane="ai"]');
     aiRequiredBadge = document.getElementById('configAiRequiredBadge');
   }
   saveConfigBtn = document.getElementById('saveConfig') as HTMLButtonElement | null;

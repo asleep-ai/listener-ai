@@ -8,6 +8,7 @@ import {
 } from './aiProvider';
 import {
   type ProviderChoices,
+  credentialPlacement,
   credentialUsage,
   describeCredentialUse,
   visibleProviderSections,
@@ -246,5 +247,112 @@ describe('describeCredentialUse', () => {
       describeCredentialUse(['summaries', 'transcription', 'live captions']),
       'Used for summaries and Ask Listener, transcribing recordings and live captions.',
     );
+  });
+});
+
+describe('credentialPlacement', () => {
+  it('shows each used credential once, in its first feature, and references it after', () => {
+    for (const choices of allChoices) {
+      const usage = credentialUsage(choices);
+      const { home, references } = credentialPlacement(choices);
+      for (const [credential, uses] of Object.entries(usage)) {
+        const slot = home[credential as keyof typeof home];
+        assert.equal(slot !== null, uses.length > 0, JSON.stringify(choices));
+      }
+      for (const ref of references) {
+        assert.equal(home[ref.credential], ref.home, JSON.stringify(choices));
+        assert.notEqual(ref.slot, ref.home, JSON.stringify(choices));
+      }
+    }
+  });
+
+  it('keeps everything in Summary when Gemini runs every feature', () => {
+    assert.deepEqual(
+      credentialPlacement({
+        aiProvider: 'gemini',
+        transcriptionProvider: 'gemini',
+        liveSttProvider: 'gemini',
+      }),
+      {
+        home: { gemini: 'summary', chatgpt: null, openai: null, soniox: null },
+        references: [
+          { credential: 'gemini', slot: 'transcription', home: 'summary' },
+          { credential: 'gemini', slot: 'live', home: 'summary' },
+        ],
+      },
+    );
+  });
+
+  it('moves the Gemini key to Recorded files under ChatGPT summaries', () => {
+    assert.deepEqual(
+      credentialPlacement({
+        aiProvider: 'chatgpt',
+        transcriptionProvider: 'gemini',
+        liveSttProvider: 'auto',
+      }),
+      {
+        home: { gemini: 'transcription', chatgpt: 'summary', openai: 'live', soniox: null },
+        references: [{ credential: 'gemini', slot: 'live', home: 'transcription' }],
+      },
+    );
+  });
+
+  it('places OpenAI in Recorded files and references it from Live captions', () => {
+    assert.deepEqual(
+      credentialPlacement({
+        aiProvider: 'chatgpt',
+        transcriptionProvider: 'openai',
+        liveSttProvider: 'openai',
+      }),
+      {
+        home: { gemini: 'live', chatgpt: 'summary', openai: 'transcription', soniox: null },
+        references: [{ credential: 'openai', slot: 'live', home: 'transcription' }],
+      },
+    );
+  });
+
+  it('references Soniox and Gemini from Live captions under Auto', () => {
+    assert.deepEqual(
+      credentialPlacement({
+        aiProvider: 'gemini',
+        transcriptionProvider: 'soniox',
+        liveSttProvider: 'auto',
+      }),
+      {
+        home: { gemini: 'summary', chatgpt: null, openai: 'live', soniox: 'transcription' },
+        references: [
+          { credential: 'soniox', slot: 'live', home: 'transcription' },
+          { credential: 'gemini', slot: 'live', home: 'summary' },
+        ],
+      },
+    );
+  });
+
+  it('places nothing in Recorded files when ChatGPT Auto transcribes nothing', () => {
+    assert.deepEqual(
+      credentialPlacement({
+        aiProvider: 'chatgpt',
+        transcriptionProvider: 'auto',
+        liveSttProvider: 'auto',
+      }),
+      {
+        home: { gemini: 'live', chatgpt: 'summary', openai: 'live', soniox: null },
+        references: [],
+      },
+    );
+  });
+
+  it('hides every credential no feature uses', () => {
+    const { home } = credentialPlacement({
+      aiProvider: 'chatgpt',
+      transcriptionProvider: 'openai',
+      liveSttProvider: 'chunked',
+    });
+    assert.deepEqual(home, {
+      gemini: null,
+      chatgpt: 'summary',
+      openai: 'transcription',
+      soniox: null,
+    });
   });
 });
