@@ -29,7 +29,7 @@ export type BatchSttProvider = 'gemini' | 'openai' | 'soniox';
 
 export const DEFAULT_TRANSCRIPTION_PROVIDER: TranscriptionProvider = 'auto';
 
-export const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash';
+export const DEFAULT_GEMINI_MODEL = 'gemini-3.6-flash';
 export const DEFAULT_GEMINI_FLASH_MODEL = 'gemini-2.5-flash';
 // Gemini 3.x replaces the older numeric `thinking_budget` knob with a coarse
 // level. We expose low/medium/high to users; the older Pro-only `minimal` and
@@ -80,8 +80,8 @@ export const DEFAULT_GEMINI_LIVE_TRANSLATION_MODEL = 'gemini-3.5-live-translate-
 
 // Soniox model ids. Model churn is roughly annual and retired ids are silently
 // re-routed to the successor, so log the resolved id rather than assuming it.
-export const SONIOX_ASYNC_MODEL = 'stt-async-v5';
-export const SONIOX_REALTIME_MODEL = 'stt-rt-v5';
+export const SONIOX_ASYNC_MODEL = 'stt-async-v6';
+export const SONIOX_REALTIME_MODEL = 'stt-rt-v6';
 
 export function isAiProvider(value: string): value is AiProvider {
   return (AI_PROVIDERS as readonly string[]).includes(value);

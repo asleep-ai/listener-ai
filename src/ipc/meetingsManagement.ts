@@ -5,13 +5,42 @@ import * as path from 'path';
 import { promisify } from 'util';
 import { app, dialog, ipcMain } from 'electron';
 import { extensionForMimeType } from '../audioFormats';
+import type { AiProvider } from '../aiProvider';
+import {
+  isNetworkUnreachableError,
+  isProviderBillingError,
+  isProviderOverloadedError,
+} from '../errorClassification';
+import { annotateTranscriptionError } from '../geminiService';
 import { withMeetingLock } from '../meetingLock';
-import { META_JSON, formatTimestamp, sanitizeForPath, saveTranscription } from '../outputService';
+import {
+  META_JSON,
+  formatTimestamp,
+  getTranscriptionsDir,
+  sanitizeForPath,
+  saveTranscription,
+} from '../outputService';
 import { reportError } from '../sentry';
 import { concatAudioFiles } from '../services/audioConcatService';
-import { withAudioReadLease } from '../services/localAudioStorage';
+import { liveReadLeases, withAudioReadLease } from '../services/localAudioStorage';
 import { metadataService } from '../services/metadataService';
+import {
+  CleanupVerdictStore,
+  buildJudgeMaterial,
+  evaluateRecording,
+  isDeletableRecording,
+  isNoteId,
+  listNoteIds,
+  localAudioOf,
+  noteCleanupState,
+  readNoteSnapshot,
+  scanCleanup,
+  toCleanupNote,
+} from '../sessionCleanup';
+import { fingerprintTranscript } from '../transcriptCutoff';
+import { withNoteOperation } from '../noteOperationQueue';
 import { type TranscriptionJobHandle, pathKeys, transcriptionJobs } from '../transcriptionJobs';
+import { backgroundOperations, operationTarget } from './backgroundOperations';
 import { notCloudAudio } from './transcription';
 import type { IpcContext } from './types';
 
@@ -27,59 +56,124 @@ export function register(ctx: IpcContext): void {
   // until the next 60s timer tick.
   ipcMain.handle('delete-meeting', async (_, audioFilePath: string) => {
     try {
-      if (!audioFilePath || typeof audioFilePath !== 'string') {
-        return { success: false as const, error: 'Invalid audio file path' };
-      }
-      const recordingsDir = path.join(app.getPath('userData'), 'recordings');
-      const resolved = path.resolve(audioFilePath);
-      if (!resolved.startsWith(recordingsDir + path.sep)) {
-        return { success: false as const, error: 'Path is outside the recordings directory' };
-      }
-
-      // The recording still being written is listed like any other file, but
-      // deleting it unlinks the open file: capture continues into nothing and
-      // the stopped recording is gone, so its transcription fails with ENOENT.
-      const activePath = ctx.getActiveRecordingPath();
-      if (activePath && pathKeys(activePath).some((key) => pathKeys(resolved).includes(key))) {
-        return {
-          success: false as const,
-          error: 'This recording is still in progress. Stop recording before deleting it.',
-        };
-      }
-
-      // Pull metadata first so we know whether to clean up a transcription
-      // folder. Missing metadata is fine (raw recording never transcribed).
-      const meta = await metadataService.getMetadata(resolved);
-      if (meta?.transcriptionPath && ctx.isContainedTranscriptionPath(meta.transcriptionPath)) {
-        try {
-          await withMeetingLock(meta.transcriptionPath, () =>
-            fs.rmSync(meta.transcriptionPath!, { recursive: true, force: true }),
-          );
-        } catch (err) {
-          console.error('Failed to remove transcription folder:', err);
-          // Continue -- audio cleanup still useful even if folder rm partially failed.
-        }
-      }
-
-      try {
-        fs.rmSync(resolved, { force: true });
-      } catch (err) {
-        console.error('Failed to remove audio file:', err);
-      }
-
-      await metadataService.deleteMetadata(resolved);
+      const result = await deleteMeetingFiles(ctx, audioFilePath);
+      if (!result.success) return result;
 
       // Refresh the renderer's list immediately; auto-sync to Drive in the
       // background so the deletion propagates to other devices via tombstone.
-      const mainWindow = ctx.getMainWindow();
-      if (mainWindow && !mainWindow.isDestroyed()) {
-        mainWindow.webContents.send('recordings-changed');
-      }
+      notifyRecordingsChanged(ctx);
       ctx.maybeAutoSync();
 
       return { success: true as const };
     } catch (error) {
       console.error('delete-meeting failed:', error);
+      reportError(error, { operation: 'meeting.delete', severity: 'warning' });
+      return {
+        success: false as const,
+        error: error instanceof Error ? error.message : String(error),
+      };
+    }
+  });
+
+  // The Clean up dialog: notes the AI judged to hold nothing worth keeping
+  // (cached verdicts only; judging is a separate call), notes whose
+  // transcript came back empty, and local recordings never transcribed.
+  // Recordings in use are never offered; one being transcribed is listed as
+  // transcribing and cannot be deleted.
+  ipcMain.handle('scan-cleanup', async () => {
+    try {
+      const scan = await scanCleanup({
+        ...cleanupScanOptions(ctx),
+        // Listed while transcribing so the dialog can show progress; the
+        // delete path leaves this out, so such a row is never deleted.
+        isTranscribing: (audioPath) =>
+          transcriptionJobs.findActive(path.resolve(audioPath), 'transcribe') !== undefined,
+      });
+      return { success: true as const, ...scan };
+    } catch (error) {
+      reportError(error, { operation: 'meeting.cleanup-scan', severity: 'warning' });
+      return {
+        success: false as const,
+        error: error instanceof Error ? error.message : String(error),
+      };
+    }
+  });
+
+  // Asks the small judge model whether one note is worth keeping and caches
+  // the verdict on this device. Returns the row to show when it is not.
+  ipcMain.handle('judge-cleanup-note', async (_, id: unknown) => {
+    try {
+      if (!isNoteId(id)) return { success: false as const, error: 'Invalid note' };
+      const opts = cleanupScanOptions(ctx);
+      const note = readNoteSnapshot(opts.transcriptionsDir, id);
+      if (!note) return { success: false as const, error: 'This note no longer exists.' };
+      let state = noteCleanupState(note, opts.verdicts);
+      if (!state.listed && !state.judged) {
+        const service = ctx.ensureGeminiService();
+        if (!service) return { success: false as const, error: ctx.formatAiCredentialsError() };
+        const text = (note.transcript ?? '').trim();
+        const verdict = await service.judgeRecordingWorth(buildJudgeMaterial(text, note.summary));
+        await opts.verdicts.set(id, {
+          fingerprint: fingerprintTranscript(text),
+          keep: verdict.keep,
+          reason: verdict.reason,
+          judgedAt: new Date().toISOString(),
+        });
+        state = noteCleanupState(note, opts.verdicts);
+      }
+      return {
+        success: true as const,
+        item: state.listed ? toCleanupNote(note, state, opts) : undefined,
+      };
+    } catch (error) {
+      let provider: AiProvider = 'gemini';
+      try {
+        provider = ctx.configService.getAiProvider();
+      } catch {
+        // Keep the Gemini wording.
+      }
+      const failure = describeJudgeFailure(error, provider);
+      if (!failure.expected) {
+        reportError(error, { operation: 'meeting.cleanup-judge', severity: 'warning' });
+      }
+      return { success: false as const, error: failure.message, stop: failure.stop };
+    }
+  });
+
+  // Deletes one row of the Clean up dialog. The row is evaluated again
+  // first, so a note that was regenerated, changed, or started being used,
+  // or a recording that got a note, since the list was shown is kept.
+  ipcMain.handle('delete-cleanup-item', async (_, target: unknown) => {
+    try {
+      const result = await deleteCleanupItem(ctx, target);
+      if (result.success) {
+        notifyRecordingsChanged(ctx);
+        ctx.maybeAutoSync();
+      }
+      return result;
+    } catch (error) {
+      reportError(error, { operation: 'meeting.delete', severity: 'warning' });
+      return {
+        success: false as const,
+        error: error instanceof Error ? error.message : String(error),
+      };
+    }
+  });
+
+  // Permanently removes a saved note listed without a recording row (its
+  // audio is only in Drive, gone, or shared with another note). The note
+  // folder always goes; its local audio and sidecar go too unless another
+  // note still uses that audio. Drive sync then tombstones the folder.
+  ipcMain.handle('delete-note', async (_, folderPath: unknown) => {
+    try {
+      const result = await deleteNote(ctx, folderPath);
+      if (result.success) {
+        notifyRecordingsChanged(ctx);
+        ctx.maybeAutoSync();
+      }
+      return result;
+    } catch (error) {
+      console.error('delete-note failed:', error);
       reportError(error, { operation: 'meeting.delete', severity: 'warning' });
       return {
         success: false as const,
@@ -438,4 +532,309 @@ async function runMerge(
 // The resolved directory of a path whose file may not exist (yet).
 function realDir(p: string): Promise<string | null> {
   return fs.promises.realpath(path.dirname(path.resolve(p))).catch(() => null);
+}
+
+function notifyRecordingsChanged(ctx: IpcContext): void {
+  const mainWindow = ctx.getMainWindow();
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('recordings-changed');
+  }
+}
+
+// The recording still being written, or one something else reads: a header
+// remux, a running transcription or merge job (including merge sources), or
+// an audio read lease (M4A export, CLI transcription).
+function isAudioBusy(ctx: IpcContext, audioFilePath: string): boolean {
+  const resolved = path.resolve(audioFilePath);
+  const activePath = ctx.getActiveRecordingPath();
+  if (activePath && pathKeys(activePath).some((key) => pathKeys(resolved).includes(key))) {
+    return true;
+  }
+  if (ctx.isAudioInUse?.(resolved)) return true;
+  if (
+    transcriptionJobs.findActive(resolved, 'transcribe') ||
+    transcriptionJobs.findActive(resolved, 'merge')
+  ) {
+    return true;
+  }
+  return liveReadLeases(app.getPath('userData'), resolved) > 0;
+}
+
+let verdictStore: CleanupVerdictStore | undefined;
+
+function cleanupScanOptions(ctx: IpcContext) {
+  const userData = app.getPath('userData');
+  verdictStore ??= new CleanupVerdictStore(userData);
+  return {
+    transcriptionsDir: getTranscriptionsDir(userData),
+    recordingsDir: path.join(userData, 'recordings'),
+    verdicts: verdictStore,
+    readSidecar: (audioPath: string) => metadataService.getMetadata(audioPath),
+    isBusyAudio: (audioPath: string) => isAudioBusy(ctx, audioPath),
+  };
+}
+
+async function deleteCleanupItem(ctx: IpcContext, target: unknown): Promise<DeleteResult> {
+  const t = (target ?? {}) as {
+    kind?: unknown;
+    id?: unknown;
+    generationId?: unknown;
+    path?: unknown;
+  };
+  const opts = cleanupScanOptions(ctx);
+  if (t.kind === 'recording') {
+    if (typeof t.path !== 'string') return { success: false, error: 'Invalid audio file path' };
+    const resolved = path.resolve(t.path);
+    if (path.dirname(resolved) !== path.resolve(opts.recordingsDir)) {
+      return { success: false, error: 'Path is outside the recordings directory' };
+    }
+    // The scan also hides recordings a note points at without a sidecar
+    // (a lost or failed sidecar write); the delete checks the same.
+    const recording = await evaluateRecording(resolved, opts);
+    if (!recording || recording.transcribing || otherNoteUsingAudio(opts, '', resolved)) {
+      return { success: false, error: 'Kept: it is in use or has a note now.' };
+    }
+    if (!isDeletableRecording(recording)) {
+      return { success: false, error: 'Kept: transcribe it first to check what it contains.' };
+    }
+    return deleteMeetingFiles(ctx, resolved);
+  }
+  if (t.kind !== 'note' || !isNoteId(t.id)) return { success: false, error: 'Invalid note' };
+  const id = t.id;
+  const expectedGeneration = typeof t.generationId === 'string' ? t.generationId : null;
+  const folderPath = path.join(opts.transcriptionsDir, id);
+  if (!ctx.isContainedTranscriptionPath(folderPath))
+    return { success: false, error: 'Invalid note' };
+
+  const result = await removeNote(ctx, folderPath, () => {
+    const note = readNoteSnapshot(opts.transcriptionsDir, id);
+    if (!note) return { success: false, error: 'This note no longer exists.' };
+    if (note.generationId !== expectedGeneration) {
+      return { success: false, error: 'Kept: this note changed since the list was shown.' };
+    }
+    if (!noteCleanupState(note, opts.verdicts).listed) {
+      return { success: false, error: 'Kept: it is no longer marked as empty or meaningless.' };
+    }
+    return undefined;
+  });
+  if (result.success) await opts.verdicts.delete(id).catch(() => undefined);
+  return result;
+}
+
+/** A note's `meta.audioFile` when it is the app's recording (a direct child of recordings/). */
+function noteRecording(folderPath: string, recordingsDir: string): string | undefined {
+  try {
+    const meta = JSON.parse(fs.readFileSync(path.join(folderPath, META_JSON), 'utf-8')) as {
+      audioFile?: unknown;
+    };
+    const audioFile = typeof meta.audioFile === 'string' ? meta.audioFile : undefined;
+    return localAudioOf({ audioFile }, recordingsDir);
+  } catch {
+    return undefined;
+  }
+}
+
+type DeleteResult = { success: true } | { success: false; error: string };
+
+// Removes a note folder, then its local audio and sidecar unless another note
+// still uses that audio. Runs after any export or cutoff change of this note
+// already queued, and under the meeting lock, so a regenerate swap, Drive
+// download or CLI write cannot land between `check` and the delete.
+async function removeNote(
+  ctx: IpcContext,
+  folderPath: string,
+  check: () => DeleteResult | undefined,
+): Promise<DeleteResult> {
+  const userData = app.getPath('userData');
+  const transcriptionsDir = getTranscriptionsDir(userData);
+  const recordingsDir = path.join(userData, 'recordings');
+  const removed = await withNoteOperation(folderPath, () =>
+    withMeetingLock(folderPath, (): DeleteResult & { audio?: string } => {
+      const refused = check();
+      if (refused) return refused;
+      const audio = noteRecording(folderPath, recordingsDir);
+      if ((audio && isAudioBusy(ctx, audio)) || isRestoring(folderPath, audio)) {
+        return { success: false, error: 'This recording is in use. Try again when it finishes.' };
+      }
+      fs.rmSync(folderPath, { recursive: true, force: true });
+      return { success: true, ...(audio ? { audio } : {}) };
+    }),
+  );
+  if (!removed.success || !removed.audio) return removed.success ? { success: true } : removed;
+
+  // Duplicates left by older regenerates share one recording: it stays with
+  // the note that still uses it, and its sidecar follows that note.
+  const audio = removed.audio;
+  const other = otherNoteUsingAudio(
+    { transcriptionsDir, recordingsDir },
+    path.basename(folderPath),
+    audio,
+  );
+  if (other) {
+    const sidecar = await metadataService.getMetadata(audio).catch(() => null);
+    if (sidecar?.transcriptionPath && path.resolve(sidecar.transcriptionPath) === folderPath) {
+      await metadataService
+        .saveMetadata(audio, { transcriptionPath: path.join(transcriptionsDir, other) })
+        .catch(() => undefined);
+    }
+    return { success: true };
+  }
+  try {
+    fs.rmSync(audio, { force: true });
+  } catch (err) {
+    console.error('Failed to remove audio file:', err);
+  }
+  await metadataService.deleteMetadata(audio);
+  return { success: true };
+}
+
+async function deleteNote(ctx: IpcContext, folderPath: unknown): Promise<DeleteResult> {
+  if (typeof folderPath !== 'string' || !folderPath) {
+    return { success: false, error: 'Invalid note' };
+  }
+  const transcriptionsDir = getTranscriptionsDir(app.getPath('userData'));
+  const resolved = path.resolve(folderPath);
+  // Only a note folder itself: a direct, non-hidden child of transcriptions/.
+  if (
+    path.dirname(resolved) !== path.resolve(transcriptionsDir) ||
+    path.basename(resolved).startsWith('.') ||
+    !ctx.isContainedTranscriptionPath(resolved)
+  ) {
+    return { success: false, error: 'Invalid note' };
+  }
+  return removeNote(ctx, resolved, () =>
+    fs.existsSync(path.join(resolved, META_JSON))
+      ? undefined
+      : { success: false, error: 'This note no longer exists.' },
+  );
+}
+
+// A "Download audio" restore of this note or its recording still running:
+// deleting now would let it place an orphan recording afterwards.
+function isRestoring(folderPath: string, audio: string | undefined): boolean {
+  const targets = new Set([
+    operationTarget(folderPath),
+    ...(audio ? [operationTarget(audio)] : []),
+  ]);
+  return backgroundOperations
+    .snapshot()
+    .operations.some(
+      (op) =>
+        op.kind === 'local-audio-restore' && op.status === 'running' && targets.has(op.target),
+    );
+}
+
+// A judge call that failed, in words for the Clean up dialog. `stop` marks
+// failures every other note would hit too (credentials, plan, quota, offline),
+// so the dialog stops at once instead of repeating them.
+export function describeJudgeFailure(
+  error: unknown,
+  provider: AiProvider,
+): { message: string; stop: boolean; expected: boolean } {
+  const annotated = annotateTranscriptionError(error, provider);
+  const raw = annotated.rawMessage;
+  if (annotated.errorType === 'chatgpt') {
+    return { message: annotated.userMessage, stop: true, expected: true };
+  }
+  if (/api[ _]key|API_KEY_INVALID|\b401\b|PERMISSION_DENIED/i.test(raw)) {
+    return {
+      message:
+        provider === 'chatgpt'
+          ? annotated.userMessage
+          : 'Gemini rejected the API key. Check it in Settings > Summary.',
+      stop: true,
+      expected: true,
+    };
+  }
+  if (isProviderBillingError(error) || /quota|RESOURCE_EXHAUSTED|\b429\b/i.test(raw)) {
+    return {
+      message: 'The AI provider refused for quota or billing. Try again later.',
+      stop: true,
+      expected: true,
+    };
+  }
+  if (isNetworkUnreachableError(error)) {
+    return {
+      message: 'Could not reach the AI provider. Check your network connection.',
+      stop: true,
+      expected: true,
+    };
+  }
+  if (isProviderOverloadedError(error)) {
+    return {
+      message: 'The AI provider is busy. Try again in a moment.',
+      stop: true,
+      expected: true,
+    };
+  }
+  const firstLine = raw.split('\n')[0].slice(0, 200);
+  return { message: firstLine || 'The check failed.', stop: false, expected: false };
+}
+
+/** Another note whose `meta.audioFile` is this recording, by folder name. */
+function otherNoteUsingAudio(
+  opts: { transcriptionsDir: string; recordingsDir: string },
+  id: string,
+  audio: string,
+): string | undefined {
+  return listNoteIds(opts.transcriptionsDir).find(
+    (other) =>
+      other !== id &&
+      noteRecording(path.join(opts.transcriptionsDir, other), opts.recordingsDir) === audio,
+  );
+}
+
+// Permanently removes a meeting: audio file, metadata JSON, and the
+// transcription folder (if one exists). Containment-checks every path
+// before touching disk so a buggy or compromised renderer can't aim
+// fs.rmSync at arbitrary locations. Callers refresh the list and trigger a
+// Drive sync afterward so the Phase 3C tombstone propagation kicks in --
+// otherwise the user wouldn't see the deletion mirrored on their other
+// devices until the next 60s timer tick.
+async function deleteMeetingFiles(
+  ctx: IpcContext,
+  audioFilePath: unknown,
+): Promise<{ success: true } | { success: false; error: string }> {
+  if (!audioFilePath || typeof audioFilePath !== 'string') {
+    return { success: false, error: 'Invalid audio file path' };
+  }
+  const recordingsDir = path.join(app.getPath('userData'), 'recordings');
+  const resolved = path.resolve(audioFilePath);
+  if (!resolved.startsWith(recordingsDir + path.sep)) {
+    return { success: false, error: 'Path is outside the recordings directory' };
+  }
+
+  // The recording still being written is listed like any other file, but
+  // deleting it unlinks the open file: capture continues into nothing and
+  // the stopped recording is gone, so its transcription fails with ENOENT.
+  const activePath = ctx.getActiveRecordingPath();
+  if (activePath && pathKeys(activePath).some((key) => pathKeys(resolved).includes(key))) {
+    return {
+      success: false,
+      error: 'This recording is still in progress. Stop recording before deleting it.',
+    };
+  }
+
+  // Pull metadata first so we know whether to clean up a transcription
+  // folder. Missing metadata is fine (raw recording never transcribed).
+  const meta = await metadataService.getMetadata(resolved);
+  if (meta?.transcriptionPath && ctx.isContainedTranscriptionPath(meta.transcriptionPath)) {
+    try {
+      await withMeetingLock(meta.transcriptionPath, () =>
+        fs.rmSync(meta.transcriptionPath!, { recursive: true, force: true }),
+      );
+    } catch (err) {
+      console.error('Failed to remove transcription folder:', err);
+      // Continue -- audio cleanup still useful even if folder rm partially failed.
+    }
+  }
+
+  try {
+    fs.rmSync(resolved, { force: true });
+  } catch (err) {
+    console.error('Failed to remove audio file:', err);
+  }
+
+  await metadataService.deleteMetadata(resolved);
+  return { success: true };
 }
