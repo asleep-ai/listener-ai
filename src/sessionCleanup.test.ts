@@ -117,12 +117,6 @@ describe('findCleanupCandidates', () => {
       assert.deepEqual(byPath.get(silent)!.reasons, ['empty-transcript']);
       assert.equal(byPath.get(flagged)!.hasNotes, true);
       assert.equal(byPath.get(tiny)!.hasNotes, false);
-      // Selected up front only on firm evidence: a length guessed from size
-      // alone (tiny) or flagged notes start unselected; an empty transcript is
-      // selected.
-      assert.equal(byPath.get(tiny)!.preselected, false);
-      assert.equal(byPath.get(flagged)!.preselected, false);
-      assert.equal(byPath.get(silent)!.preselected, true);
       assert.equal(byPath.has(long), false);
       // An mp3 has no size estimate and no probe here, so its length is unknown.
       assert.equal(byPath.has(imported), false);
@@ -160,7 +154,6 @@ describe('findCleanupCandidates', () => {
         candidates.map((c) => [c.path, c.durationSeconds, c.durationEstimated]),
         [[shortMp3, 20, undefined]],
       );
-      assert.equal(candidates[0].preselected, true);
       assert.equal(probed.includes(big), false);
     } finally {
       rmDir(root);

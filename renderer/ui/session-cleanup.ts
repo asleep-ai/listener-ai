@@ -1,6 +1,6 @@
 // "Clean up" dialog: lists recordings that are too short or whose transcript
-// came back empty (found by main), lets the user review the selection, and
-// deletes the selected ones in one batch.
+// came back empty (found by main). Each row has its own Delete button that
+// removes that recording right away; nothing is deleted in bulk.
 
 import type { CleanupCandidate } from '../../src/sessionCleanup';
 import { showToast } from './notifications';
@@ -44,55 +44,18 @@ async function openCleanupDialog(): Promise<void> {
   const list = document.getElementById('cleanupList');
   const status = document.getElementById('cleanupStatus');
   const threshold = document.getElementById('cleanupThreshold') as HTMLSelectElement | null;
-  const selectAll = document.getElementById('cleanupSelectAll') as HTMLInputElement | null;
-  const confirmBtn = document.getElementById('cleanupConfirm') as HTMLButtonElement | null;
-  const cancelBtn = document.getElementById('cleanupCancel');
+  const doneBtn = document.getElementById('cleanupDone');
   const closeBtn = document.getElementById('cleanupClose');
-  if (
-    !modal ||
-    !list ||
-    !status ||
-    !threshold ||
-    !selectAll ||
-    !confirmBtn ||
-    !cancelBtn ||
-    !closeBtn
-  ) {
-    return;
-  }
+  if (!modal || !list || !status || !threshold || !doneBtn || !closeBtn) return;
   if (modal.open) return;
 
-  let candidates: CleanupCandidate[] = [];
   let loadToken = 0;
-  let deleting = false;
   // Threshold the shown list was built with; main re-checks against it.
   let shownThreshold = Number(threshold.value);
-
-  const checkboxes = (): HTMLInputElement[] =>
-    Array.from(list.querySelectorAll<HTMLInputElement>('input[type="checkbox"]'));
-  const selectedPaths = (): string[] =>
-    checkboxes()
-      .filter((box) => box.checked)
-      .map((box) => box.value);
 
   const setStatus = (text: string, isError = false): void => {
     status.textContent = text;
     status.classList.toggle('error', isError);
-  };
-
-  const updateSelectionState = (): void => {
-    const boxes = checkboxes();
-    const count = boxes.filter((box) => box.checked).length;
-    selectAll.disabled = boxes.length === 0 || deleting;
-    selectAll.checked = boxes.length > 0 && count === boxes.length;
-    selectAll.indeterminate = count > 0 && count < boxes.length;
-    threshold.disabled = deleting;
-    for (const box of boxes) box.disabled = deleting;
-    // Stays enabled while deleting so keyboard focus is not dropped;
-    // onConfirm ignores repeat presses.
-    confirmBtn.disabled = count === 0 && !deleting;
-    confirmBtn.setAttribute('aria-disabled', String(deleting));
-    confirmBtn.textContent = count > 0 ? `Delete ${count}` : 'Delete';
   };
 
   const showEmpty = (text: string): void => {
@@ -103,21 +66,60 @@ async function openCleanupDialog(): Promise<void> {
     list.appendChild(li);
   };
 
-  const render = (): void => {
+  const deleteButtons = (): HTMLButtonElement[] =>
+    Array.from(list.querySelectorAll<HTMLButtonElement>('.cleanup-delete'));
+
+  const deleteRow = async (
+    candidate: CleanupCandidate,
+    li: HTMLElement,
+    button: HTMLButtonElement,
+  ): Promise<void> => {
+    if (button.disabled) return;
+    button.disabled = true;
+    button.textContent = 'Deleting…';
+    try {
+      const result = await window.electronAPI.deleteCleanupCandidates(
+        [candidate.path],
+        shownThreshold,
+      );
+      const error = !result.success
+        ? result.error
+        : result.failed.length > 0
+          ? result.failed[0].error
+          : undefined;
+      if (error) {
+        button.disabled = false;
+        button.textContent = 'Delete';
+        if (modal.open) setStatus(`Couldn't delete "${candidate.title}": ${error}`, true);
+        else showToast(`Couldn't delete "${candidate.title}": ${error}`, 'error');
+        return;
+      }
+      void loadRecordings();
+      if (!modal.open || !li.isConnected) return;
+      // Keep keyboard focus in the list: the next row's Delete, else the
+      // previous one, else the length picker.
+      const buttons = deleteButtons();
+      const index = buttons.indexOf(button);
+      const next = buttons[index + 1] ?? buttons[index - 1];
+      li.remove();
+      setStatus(`Deleted "${candidate.title}".`);
+      if (deleteButtons().length === 0) showEmpty('Nothing left to clean up.');
+      (next ?? threshold).focus();
+    } catch (err) {
+      button.disabled = false;
+      button.textContent = 'Delete';
+      setStatus(err instanceof Error ? err.message : String(err), true);
+    }
+  };
+
+  const render = (candidates: CleanupCandidate[]): void => {
     list.innerHTML = '';
     if (candidates.length === 0) {
       showEmpty('Nothing to clean up.');
-      updateSelectionState();
       return;
     }
     for (const candidate of candidates) {
       const li = document.createElement('li');
-      const label = document.createElement('label');
-      const box = document.createElement('input');
-      box.type = 'checkbox';
-      box.value = candidate.path;
-      box.checked = candidate.preselected;
-      box.addEventListener('change', updateSelectionState);
       const info = document.createElement('div');
       info.className = 'merge-list-item-info';
       const title = document.createElement('div');
@@ -127,36 +129,37 @@ async function openCleanupDialog(): Promise<void> {
       meta.className = 'merge-list-item-meta';
       meta.textContent = describeCandidate(candidate);
       info.append(title, meta);
-      label.append(box, info);
-      li.appendChild(label);
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'cleanup-delete';
+      button.textContent = 'Delete';
+      button.setAttribute('aria-label', `Delete ${candidate.title}, ${meta.textContent}`);
+      button.addEventListener('click', () => {
+        void deleteRow(candidate, li, button);
+      });
+      li.append(info, button);
       list.appendChild(li);
     }
-    updateSelectionState();
   };
 
   const load = async (): Promise<void> => {
     const token = ++loadToken;
     const requested = Number(threshold.value);
     showEmpty('Looking for short or empty recordings…');
-    updateSelectionState();
     setStatus('');
     try {
       const result = await window.electronAPI.findCleanupCandidates(requested);
       if (token !== loadToken || !modal.open) return;
       if (!result.success) {
-        candidates = [];
         showEmpty('Could not check recordings.');
         setStatus(result.error, true);
-        updateSelectionState();
         return;
       }
-      candidates = result.candidates;
       shownThreshold = requested;
-      render();
+      render(result.candidates);
+      const count = result.candidates.length;
       setStatus(
-        candidates.length === 0
-          ? 'No recordings match.'
-          : `${candidates.length} recording${candidates.length === 1 ? '' : 's'} found.`,
+        count === 0 ? 'No recordings match.' : `${count} recording${count === 1 ? '' : 's'} found.`,
       );
     } catch (err) {
       if (token !== loadToken || !modal.open) return;
@@ -165,61 +168,18 @@ async function openCleanupDialog(): Promise<void> {
     }
   };
 
-  const onSelectAll = (): void => {
-    for (const box of checkboxes()) box.checked = selectAll.checked;
-    updateSelectionState();
-  };
-
   const onThresholdChange = (): void => {
     void load();
-  };
-
-  const onConfirm = async (): Promise<void> => {
-    const paths = selectedPaths();
-    if (deleting || paths.length === 0) return;
-    deleting = true;
-    updateSelectionState();
-    setStatus(`Deleting ${paths.length}…`);
-    try {
-      const result = await window.electronAPI.deleteCleanupCandidates(paths, shownThreshold);
-      deleting = false;
-      if (!result.success) {
-        setStatus(result.error, true);
-        updateSelectionState();
-        return;
-      }
-      void loadRecordings();
-      const deleted = result.deleted.length;
-      if (result.failed.length === 0) {
-        close();
-        showToast(`Deleted ${deleted} recording${deleted === 1 ? '' : 's'}.`);
-        return;
-      }
-      await load();
-      setStatus(
-        `Deleted ${deleted}. ${result.failed.length} could not be deleted: ${result.failed[0].error}`,
-        true,
-      );
-    } catch (err) {
-      deleting = false;
-      setStatus(err instanceof Error ? err.message : String(err), true);
-      updateSelectionState();
-    }
   };
 
   const cleanup = (): void => {
     loadToken++;
     threshold.removeEventListener('change', onThresholdChange);
-    selectAll.removeEventListener('change', onSelectAll);
-    confirmBtn.removeEventListener('click', onConfirm);
-    cancelBtn.removeEventListener('click', close);
+    doneBtn.removeEventListener('click', close);
     closeBtn.removeEventListener('click', close);
     modal.removeEventListener('cancel', onEscape);
   };
   function close(): void {
-    // The dialog stays until a running delete reports back, so its outcome
-    // is always shown.
-    if (deleting) return;
     cleanup();
     if (modal!.open) modal!.close();
   }
@@ -231,9 +191,7 @@ async function openCleanupDialog(): Promise<void> {
   }
 
   threshold.addEventListener('change', onThresholdChange);
-  selectAll.addEventListener('change', onSelectAll);
-  confirmBtn.addEventListener('click', onConfirm);
-  cancelBtn.addEventListener('click', close);
+  doneBtn.addEventListener('click', close);
   closeBtn.addEventListener('click', close);
   modal.addEventListener('cancel', onEscape);
   modal.showModal();

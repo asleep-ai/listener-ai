@@ -225,7 +225,7 @@ test('saved meetings remain available without a recordings directory', async () 
   }
 });
 
-test('Clean up deletes short and empty recordings the user selected', async () => {
+test('Clean up lists short and empty recordings and deletes each one on its own', async () => {
   const dataDir = meetingApp.seed({ aiProvider: 'gemini', geminiApiKey: 'synthetic-unused-key' });
   const { saveTranscription } =
     require('../dist/outputService.js') as typeof import('../src/outputService');
@@ -261,34 +261,38 @@ test('Clean up deletes short and empty recordings the user selected', async () =
     await page.locator('#cleanupRecordingsButton').click();
     const dialog = page.locator('#cleanupModal');
     await expect(dialog).toHaveJSProperty('open', true);
-    const boxes = dialog.getByRole('checkbox', { name: /Tap|Silent|Flagged|Weekly/ });
-    await expect(boxes).toHaveCount(3);
-    // A length guessed from size alone starts unselected; an empty
-    // transcript is firm evidence and starts selected.
-    const tap = dialog.getByRole('checkbox', { name: /Tap.*Length estimated from file size/ });
-    await expect(tap).not.toBeChecked();
-    await expect(dialog.getByRole('checkbox', { name: /Silent.*Empty transcript/ })).toBeChecked();
-    // Flagged notes start unselected.
-    await expect(dialog.getByRole('checkbox', { name: /Flagged.*Has flagged notes/ })).not.toBeChecked();
-    await expect(dialog.getByRole('checkbox', { name: 'Select all' })).toHaveJSProperty(
-      'indeterminate',
-      true,
-    );
+    const deletes = dialog.getByRole('button', { name: /^Delete / });
+    await expect(deletes).toHaveCount(3);
+    await expect(dialog.getByRole('button', { name: /^Delete Silent.*Empty transcript/ })).toBeVisible();
+    await expect(dialog.getByRole('button', { name: /^Delete Flagged.*Has flagged notes/ })).toBeVisible();
 
     // A shorter threshold drops the 45 s recording but keeps the 3 s one.
     await page.locator('#cleanupThreshold').selectOption('30');
-    await expect(boxes).toHaveCount(2);
+    await expect(deletes).toHaveCount(2);
     await page.locator('#cleanupThreshold').selectOption('60');
-    await expect(boxes).toHaveCount(3);
-    await expect(page.locator('#cleanupConfirm')).toHaveText('Delete 1');
-    await tap.check();
+    await expect(deletes).toHaveCount(3);
 
-    await expect(page.locator('#cleanupConfirm')).toHaveText('Delete 2');
-    await page.locator('#cleanupConfirm').click();
-    await expect(dialog).toHaveJSProperty('open', false);
+    // Each Delete removes only its own recording, right away, and keyboard
+    // focus moves to a neighbouring row's Delete (the window is hidden and
+    // never OS-focused, so check the document's active element).
+    await dialog
+      .getByRole('button', { name: /^Delete Tap.*Length estimated from file size/ })
+      .click();
+    await expect(deletes).toHaveCount(2);
+    await expect(page.locator('#cleanupStatus')).toHaveText('Deleted "Tap".');
     expect(existsSync(short)).toBe(false);
+    expect(existsSync(empty)).toBe(true);
+    await expect
+      .poll(() => page.evaluate(() => document.activeElement?.getAttribute('aria-label') ?? ''))
+      .toMatch(/^Delete Silent/);
+
+    await dialog.getByRole('button', { name: /^Delete Silent/ }).press('Enter');
+    await expect(deletes).toHaveCount(1);
     expect(existsSync(empty)).toBe(false);
     expect(existsSync(emptyNote)).toBe(false);
+
+    await page.locator('#cleanupDone').click();
+    await expect(dialog).toHaveJSProperty('open', false);
     expect(existsSync(flagged)).toBe(true);
     expect(existsSync(long)).toBe(true);
     await expect(page.locator('[data-filepath]')).toHaveCount(2);

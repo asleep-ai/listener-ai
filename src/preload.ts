@@ -440,8 +440,8 @@ const api = {
     { success: true; candidates: CleanupCandidate[] } | { success: false; error: string }
   > => invoke('find-cleanup-candidates', thresholdSeconds),
 
-  // Deletes Clean up selections that still qualify at this threshold; one
-  // list refresh and one Drive sync for the batch.
+  // Deletes Clean up rows that still qualify at this threshold; one list
+  // refresh and one Drive sync per call.
   deleteCleanupCandidates: (
     audioFilePaths: string[],
     thresholdSeconds: number,

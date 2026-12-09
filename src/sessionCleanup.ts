@@ -22,8 +22,6 @@ export interface CleanupCandidate {
   reasons: CleanupReason[];
   /** The recording carries flagged notes. */
   hasNotes: boolean;
-  /** Offered selected: no flagged notes, and not judged short from size alone. */
-  preselected: boolean;
 }
 
 /** Threshold choices the dialog offers; the first is the default. */
@@ -158,9 +156,6 @@ export async function evaluateCleanupCandidate(
 
   const hasNotes =
     (sidecar?.liveNotes?.length ?? 0) > 0 || (folder !== undefined && folderHasNotes(folder));
-  // Selected up front only on firm evidence: a header length or an empty
-  // transcript. A length guessed from size alone may be a quiet long meeting.
-  const preselected = !hasNotes && !(durationEstimated && !reasons.includes('empty-transcript'));
   const parts = path.basename(file, ext).split('_');
   parts.pop();
   return {
@@ -172,7 +167,6 @@ export async function evaluateCleanupCandidate(
     ...(durationEstimated ? { durationEstimated } : {}),
     reasons,
     hasNotes,
-    preselected,
   };
 }
 
