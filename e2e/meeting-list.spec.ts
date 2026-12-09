@@ -225,122 +225,25 @@ test('saved meetings remain available without a recordings directory', async () 
   }
 });
 
-test('Clean up lists short and empty recordings and deletes each one on its own', async () => {
-  const dataDir = meetingApp.seed({ aiProvider: 'gemini', geminiApiKey: 'synthetic-unused-key' });
-  const { saveTranscription } =
-    require('../dist/outputService.js') as typeof import('../src/outputService');
-  const recordings = join(dataDir, 'recordings');
-  mkdirSync(recordings, { recursive: true });
-  mkdirSync(join(dataDir, 'metadata'), { recursive: true });
-  // Synthetic bytes have no readable header, so lengths come from the size
-  // estimate for 64 kbps Opus (8000 bytes per second).
-  const short = join(recordings, 'Tap_2026-10-20T00-00-00-000Z.webm');
-  const empty = join(recordings, 'Silent_2026-10-21T00-00-00-000Z.webm');
-  const flagged = join(recordings, 'Flagged_2026-10-22T00-00-00-000Z.webm');
-  const long = join(recordings, 'Weekly_2026-10-23T00-00-00-000Z.webm');
-  writeFileSync(short, Buffer.alloc(8000 * 3, 1));
-  writeFileSync(empty, Buffer.alloc(8000 * 600, 1));
-  writeFileSync(flagged, Buffer.alloc(8000 * 45, 1));
-  writeFileSync(long, Buffer.alloc(8000 * 600, 1));
-  const emptyNote = saveTranscription({
-    title: 'Silent',
-    audioFilePath: empty,
-    dataPath: dataDir,
-    result: { emoji: '', transcript: '', summary: '', keyPoints: [], actionItems: [] },
-  });
-  writeFileSync(
-    join(dataDir, 'metadata', 'Silent_2026-10-21T00-00-00-000Z.json'),
-    JSON.stringify({ filePath: empty, transcriptionPath: emptyNote }),
-  );
-  const flaggedNote = saveTranscription({
-    title: 'Flagged',
-    audioFilePath: flagged,
-    dataPath: dataDir,
-    result: {
-      emoji: '',
-      transcript: 'Speaker 1: Quick check before the call.\nSpeaker 2: Sounds good.',
-      summary: '',
-      keyPoints: [],
-      actionItems: [],
-    },
-  });
-  writeFileSync(
-    join(dataDir, 'metadata', 'Flagged_2026-10-22T00-00-00-000Z.json'),
-    JSON.stringify({
-      filePath: flagged,
-      transcriptionPath: flaggedNote,
-      liveNotes: [{ offsetMs: 1000, text: 'keep' }],
-    }),
-  );
-  const { page } = await meetingApp.start();
-  try {
-    await page.locator('#cleanupRecordingsButton').click();
-    const dialog = page.locator('#cleanupModal');
-    await expect(dialog).toHaveJSProperty('open', true);
-    const deletes = dialog.getByRole('button', { name: /^Delete / });
-    await expect(deletes).toHaveCount(3);
-    await expect(dialog.getByRole('button', { name: /^Delete Silent.*Empty transcript/ })).toBeVisible();
-    await expect(dialog.getByRole('button', { name: /^Delete Flagged.*Has flagged notes/ })).toBeVisible();
-    // Each row shows what was said, or why there is nothing to read.
-    const rowText = (title: string) =>
-      dialog.locator('li').filter({ hasText: title }).locator('.cleanup-transcript-text');
-    await expect(rowText('Flagged')).toHaveText(
-      'Speaker 1: Quick check before the call.\nSpeaker 2: Sounds good.',
-    );
-    await expect(rowText('Silent')).toHaveText('Transcript came back empty.');
-    await expect(rowText('Tap')).toHaveText('Not transcribed yet.');
-
-    // A shorter threshold drops the 45 s recording but keeps the 3 s one.
-    await page.locator('#cleanupThreshold').selectOption('30');
-    await expect(deletes).toHaveCount(2);
-    await page.locator('#cleanupThreshold').selectOption('60');
-    await expect(deletes).toHaveCount(3);
-
-    // Each Delete removes only its own recording, right away, and keyboard
-    // focus moves to a neighbouring row's Delete (the window is hidden and
-    // never OS-focused, so check the document's active element).
-    await dialog
-      .getByRole('button', { name: /^Delete Tap.*Length estimated from file size/ })
-      .click();
-    await expect(deletes).toHaveCount(2);
-    await expect(page.locator('#cleanupStatus')).toHaveText('Deleted "Tap".');
-    expect(existsSync(short)).toBe(false);
-    expect(existsSync(empty)).toBe(true);
-    await expect
-      .poll(() => page.evaluate(() => document.activeElement?.getAttribute('aria-label') ?? ''))
-      .toMatch(/^Delete Silent/);
-
-    await dialog.getByRole('button', { name: /^Delete Silent/ }).press('Enter');
-    await expect(deletes).toHaveCount(1);
-    expect(existsSync(empty)).toBe(false);
-    expect(existsSync(emptyNote)).toBe(false);
-
-    await page.locator('#cleanupDone').click();
-    await expect(dialog).toHaveJSProperty('open', false);
-    expect(existsSync(flagged)).toBe(true);
-    expect(existsSync(long)).toBe(true);
-    await expect(page.locator('[data-filepath]')).toHaveCount(2);
-  } finally {
-    await meetingApp.finish();
-  }
-});
-
-test('Clean up transcribes untranscribed recordings one by one so they can be read first', async () => {
-  const dataDir = meetingApp.seed({ aiProvider: 'gemini', geminiApiKey: 'synthetic-unused-key' });
-  const recordings = join(dataDir, 'recordings');
-  mkdirSync(recordings, { recursive: true });
-  const ping = join(recordings, 'Ping_2026-10-24T00-00-00-000Z.webm');
-  const tap = join(recordings, 'Tap_2026-10-25T00-00-00-000Z.webm');
-  writeFileSync(ping, Buffer.alloc(8000 * 4, 1));
-  writeFileSync(tap, Buffer.alloc(8000 * 3, 1));
-  const { app, page } = await meetingApp.start();
-  // Offline provider: each recording "says" its own file name. Restored below
-  // so the shared process keeps its real provider for later cases.
+// Offline AI for the Clean up cases: the judge keeps a note unless its
+// transcript mentions "TV" or "Ping", and transcription "hears" each
+// recording's file name. Restored afterwards so the shared process keeps its
+// real provider for later cases.
+async function stubCleanupAi(app: import('@playwright/test').ElectronApplication): Promise<void> {
   await app.evaluate(({ app }) => {
-    const service = (process as any).mainModule.require(
-      `${app.getAppPath()}/dist/geminiService.js`,
-    ).GeminiService.prototype;
-    (globalThis as any).__cleanupOriginalTranscribe = service.transcribeAudio;
+    const service = (process as any).mainModule.require(`${app.getAppPath()}/dist/geminiService.js`)
+      .GeminiService.prototype;
+    (globalThis as any).__cleanupOriginals = {
+      judge: service.judgeRecordingWorth,
+      transcribe: service.transcribeAudio,
+    };
+    (globalThis as any).__cleanupJudged = 0;
+    service.judgeRecordingWorth = async (material: string) => {
+      (globalThis as any).__cleanupJudged++;
+      return /TV|Ping/.test(material)
+        ? { keep: false, reason: 'Only background sound.' }
+        : { keep: true, reason: 'A real discussion.' };
+    };
     service.transcribeAudio = async (file: string) => ({
       transcript: `Speaker 1: Hello from ${file.split('/').pop()!.split('_')[0]}.`,
       summary: 'Short check.',
@@ -350,6 +253,128 @@ test('Clean up transcribes untranscribed recordings one by one so they can be re
       suggestedTitle: '',
     });
   });
+}
+
+async function restoreCleanupAi(
+  app: import('@playwright/test').ElectronApplication,
+): Promise<void> {
+  await app.evaluate(({ app }) => {
+    const service = (process as any).mainModule.require(`${app.getAppPath()}/dist/geminiService.js`)
+      .GeminiService.prototype;
+    const originals = (globalThis as any).__cleanupOriginals;
+    if (!originals) return;
+    service.judgeRecordingWorth = originals.judge;
+    service.transcribeAudio = originals.transcribe;
+    delete (globalThis as any).__cleanupOriginals;
+  });
+}
+
+test('Clean up checks notes with AI and deletes each one on its own', async () => {
+  const dataDir = meetingApp.seed({ aiProvider: 'gemini', geminiApiKey: 'synthetic-unused-key' });
+  const { saveTranscription } =
+    require('../dist/outputService.js') as typeof import('../src/outputService');
+  const recordings = join(dataDir, 'recordings');
+  mkdirSync(recordings, { recursive: true });
+  mkdirSync(join(dataDir, 'metadata'), { recursive: true });
+  const tap = join(recordings, 'Tap_2026-10-20T00-00-00-000Z.webm');
+  const silent = join(recordings, 'Silent_2026-10-21T00-00-00-000Z.webm');
+  writeFileSync(tap, Buffer.alloc(8000 * 3, 1));
+  writeFileSync(silent, Buffer.alloc(8000 * 600, 1));
+  const note = (title: string, transcript: string, audioFilePath: string) =>
+    saveTranscription({
+      title,
+      audioFilePath,
+      dataPath: dataDir,
+      result: { emoji: '', transcript, summary: '', keyPoints: [], actionItems: [] },
+    });
+  const silentNote = note('Silent', '', silent);
+  writeFileSync(
+    join(dataDir, 'metadata', 'Silent_2026-10-21T00-00-00-000Z.json'),
+    JSON.stringify({ filePath: silent, transcriptionPath: silentNote }),
+  );
+  // Long, and its audio is no longer on this device: only the AI can tell.
+  const tvNote = note(
+    'Evening',
+    'Speaker 1: The TV is on in the background.\n'.repeat(400),
+    join(recordings, 'Evening_2026-10-22T00-00-00-000Z.webm'),
+  );
+  const weeklyNote = note(
+    'Weekly',
+    'Speaker 1: We decided to ship on Friday.',
+    join(recordings, 'Weekly_2026-10-23T00-00-00-000Z.webm'),
+  );
+  const { app, page } = await meetingApp.start();
+  await stubCleanupAi(app);
+  try {
+    await page.locator('#cleanupRecordingsButton').click();
+    const dialog = page.locator('#cleanupModal');
+    await expect(dialog).toHaveJSProperty('open', true);
+    const deletes = dialog.getByRole('button', { name: /^Delete / });
+    const rowText = (title: string) =>
+      dialog.locator('li').filter({ hasText: title }).locator('.cleanup-transcript-text');
+    // Without AI: the empty transcript and the recording never transcribed.
+    await expect(deletes).toHaveCount(2);
+    await expect(rowText('Silent')).toHaveText('Transcript came back empty.');
+    await expect(rowText('Tap')).toHaveText('Not transcribed yet.');
+    const checkAll = page.locator('#cleanupCheckAll');
+    await expect(checkAll).toHaveText('Check 2 notes with AI');
+
+    await checkAll.click();
+    await expect(page.locator('#cleanupStatus')).toHaveText(
+      'Checked 2 of 2: 1 with nothing worth keeping.',
+    );
+    await expect(checkAll).toBeHidden();
+    await expect(deletes).toHaveCount(3);
+    const evening = dialog.locator('li').filter({ hasText: 'Evening' });
+    await expect(evening.locator('.cleanup-reason')).toHaveText('AI: Only background sound.');
+    await expect(evening.locator('.merge-list-item-meta')).toContainText(
+      'Audio not on this device',
+    );
+    await expect(rowText('Evening')).toContainText('The TV is on in the background.');
+    await expect(dialog.locator('li').filter({ hasText: 'Weekly' })).toHaveCount(0);
+
+    // Each Delete removes only its own note, right away, and keyboard focus
+    // moves to a neighbouring row's Delete (the window is hidden and never
+    // OS-focused, so check the document's active element).
+    await dialog.getByRole('button', { name: /^Delete Evening/ }).click();
+    await expect(deletes).toHaveCount(2);
+    await expect(page.locator('#cleanupStatus')).toHaveText('Deleted "Evening".');
+    expect(existsSync(tvNote)).toBe(false);
+    expect(existsSync(weeklyNote)).toBe(true);
+    await expect
+      .poll(() => page.evaluate(() => document.activeElement?.getAttribute('aria-label') ?? ''))
+      .toMatch(/^Delete Silent/);
+
+    await dialog.getByRole('button', { name: /^Delete Silent/ }).press('Enter');
+    await expect(deletes).toHaveCount(1);
+    expect(existsSync(silentNote)).toBe(false);
+    expect(existsSync(silent)).toBe(false);
+    await page.locator('#cleanupDone').click();
+    await expect(dialog).toHaveJSProperty('open', false);
+
+    // Verdicts are kept on this device: reopening asks the AI nothing.
+    await page.locator('#cleanupRecordingsButton').click();
+    await expect(deletes).toHaveCount(1);
+    await expect(checkAll).toBeHidden();
+    expect(await app.evaluate(() => (globalThis as any).__cleanupJudged)).toBe(2);
+    await page.locator('#cleanupDone').click();
+    expect(existsSync(tap)).toBe(true);
+  } finally {
+    await restoreCleanupAi(app);
+    await meetingApp.finish();
+  }
+});
+
+test('Clean up transcribes recordings one by one and checks each new note with AI', async () => {
+  const dataDir = meetingApp.seed({ aiProvider: 'gemini', geminiApiKey: 'synthetic-unused-key' });
+  const recordings = join(dataDir, 'recordings');
+  mkdirSync(recordings, { recursive: true });
+  const ping = join(recordings, 'Ping_2026-10-24T00-00-00-000Z.webm');
+  const tap = join(recordings, 'Tap_2026-10-25T00-00-00-000Z.webm');
+  writeFileSync(ping, Buffer.alloc(8000 * 4, 1));
+  writeFileSync(tap, Buffer.alloc(8000 * 3, 1));
+  const { app, page } = await meetingApp.start();
+  await stubCleanupAi(app);
   try {
     await page.locator('#cleanupRecordingsButton').click();
     const dialog = page.locator('#cleanupModal');
@@ -360,25 +385,24 @@ test('Clean up transcribes untranscribed recordings one by one so they can be re
     await expect(transcribeAll).toHaveText('Transcribe 2 not yet transcribed');
     await transcribeAll.click();
 
-    await expect(page.locator('#cleanupStatus')).toHaveText('Transcribed 2 of 2.');
+    await expect(page.locator('#cleanupStatus')).toHaveText(
+      'Transcribed 2 of 2; 1 with nothing worth keeping.',
+    );
+    // Ping says nothing worth keeping and stays listed with what was said;
+    // Tap's note was judged worth keeping and left the list.
     await expect(rowText('Ping')).toHaveText('Speaker 1: Hello from Ping.');
-    await expect(rowText('Tap')).toHaveText('Speaker 1: Hello from Tap.');
-    await expect(transcribeAll).toBeHidden();
-
-    // Now readable, each can be deleted on its own.
-    await dialog.getByRole('button', { name: /^Delete Tap/ }).click();
+    await expect(dialog.locator('.cleanup-reason')).toHaveText(['AI: Only background sound.']);
     await expect(dialog.locator('li').filter({ hasText: 'Tap' })).toHaveCount(0);
-    expect(existsSync(tap)).toBe(false);
-    expect(existsSync(ping)).toBe(true);
+    await expect(transcribeAll).toBeHidden();
+    await expect(page.locator('#cleanupCheckAll')).toBeHidden();
+
+    await dialog.getByRole('button', { name: /^Delete Ping/ }).click();
+    await expect(dialog.getByRole('button', { name: /^Delete / })).toHaveCount(0);
+    expect(existsSync(ping)).toBe(false);
+    expect(existsSync(tap)).toBe(true);
     await page.locator('#cleanupDone').click();
   } finally {
-    await app.evaluate(({ app }) => {
-      const service = (process as any).mainModule.require(
-        `${app.getAppPath()}/dist/geminiService.js`,
-      ).GeminiService.prototype;
-      service.transcribeAudio = (globalThis as any).__cleanupOriginalTranscribe;
-      delete (globalThis as any).__cleanupOriginalTranscribe;
-    });
+    await restoreCleanupAi(app);
     await meetingApp.finish();
   }
 });
@@ -765,14 +789,19 @@ test('Drive syncs on its own schedule with Settings never opened', async () => {
     await expect(page.locator('#driveSyncStatus')).toHaveText(/^Google Drive: Synced /, {
       timeout: 75_000,
     });
-    expect(await page.evaluate(() => (document.getElementById('configModal') as HTMLDialogElement).open)).toBe(false);
+    expect(
+      await page.evaluate(() => (document.getElementById('configModal') as HTMLDialogElement).open),
+    ).toBe(false);
     expect(await visibleWindows(app)).toEqual([]);
   } finally {
     writeEnabled(false);
     await expect
-      .poll(async () => (await page.evaluate(() => window.electronAPI.getGoogleSyncStatus())).inFlight, {
-        timeout: 30_000,
-      })
+      .poll(
+        async () => (await page.evaluate(() => window.electronAPI.getGoogleSyncStatus())).inFlight,
+        {
+          timeout: 30_000,
+        },
+      )
       .toBe(false);
     await uninstallFakeDrive(app);
     await meetingApp.finish();

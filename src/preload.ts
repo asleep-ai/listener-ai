@@ -39,7 +39,7 @@ import type {
   RecordingStateSnapshot,
 } from './recordingState';
 import type { FileInfoResult } from './services/fileInfoTypes';
-import type { CleanupCandidate } from './sessionCleanup';
+import type { CleanupNote, CleanupScan } from './sessionCleanup';
 import type { SyncProgressEvent } from './services/syncEngine';
 
 // Only the main process's explicit background-test opt-in passes this argument.
@@ -433,22 +433,24 @@ const api = {
   ): Promise<{ success: true } | { success: false; error: string }> =>
     invoke('delete-meeting', audioFilePath),
 
-  // Recordings too short or with an empty transcript, for the Clean up dialog.
-  findCleanupCandidates: (
-    thresholdSeconds: number,
-  ): Promise<
-    { success: true; candidates: CleanupCandidate[] } | { success: false; error: string }
-  > => invoke('find-cleanup-candidates', thresholdSeconds),
+  // The Clean up dialog: notes with nothing worth keeping (cached AI
+  // verdicts), empty transcripts, and recordings never transcribed.
+  scanCleanup: (): Promise<({ success: true } & CleanupScan) | { success: false; error: string }> =>
+    invoke('scan-cleanup'),
 
-  // Deletes Clean up rows that still qualify at this threshold; one list
-  // refresh and one Drive sync per call.
-  deleteCleanupCandidates: (
-    audioFilePaths: string[],
-    thresholdSeconds: number,
-  ): Promise<
-    | { success: true; deleted: string[]; failed: Array<{ path: string; error: string }> }
-    | { success: false; error: string }
-  > => invoke('delete-cleanup-candidates', audioFilePaths, thresholdSeconds),
+  // Asks the AI whether one note is worth keeping; `item` is its row when not.
+  judgeCleanupNote: (
+    id: string,
+  ): Promise<{ success: true; item?: CleanupNote } | { success: false; error: string }> =>
+    invoke('judge-cleanup-note', id),
+
+  // Deletes one Clean up row after checking it still qualifies.
+  deleteCleanupItem: (
+    target:
+      | { kind: 'note'; id: string; generationId: string | null }
+      | { kind: 'recording'; path: string },
+  ): Promise<{ success: true } | { success: false; error: string }> =>
+    invoke('delete-cleanup-item', target),
 
   // Merge multiple recordings into a single re-transcribed note
   mergeRecordings: (opts: {

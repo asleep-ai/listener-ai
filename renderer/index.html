@@ -789,20 +789,12 @@
   <dialog id="cleanupModal" class="modal" aria-labelledby="cleanupHeading" aria-describedby="cleanupHint">
     <div class="modal-content merge-modal-content">
       <div class="modal-header">
-        <h2 id="cleanupHeading">Short or empty recordings</h2>
+        <h2 id="cleanupHeading">Clean up recordings</h2>
         <button type="button" class="close" id="cleanupClose" aria-label="Close">&times;</button>
       </div>
-      <p id="cleanupHint" class="merge-hint">Recordings shorter than the length below, or whose transcript came back empty, with what was said in each. Transcribe the ones not transcribed yet to read them first. Delete removes that recording right away, with its transcript and notes, and the deletion syncs to Google Drive when sync is on.</p>
-      <div class="merge-title-row">
-        <label for="cleanupThreshold">Shorter than</label>
-        <select id="cleanupThreshold">
-          <option value="30">30 seconds</option>
-          <option value="60" selected>1 minute</option>
-          <option value="120">2 minutes</option>
-          <option value="300">5 minutes</option>
-        </select>
-      </div>
+      <p id="cleanupHint" class="merge-hint">Notes in which the AI found nothing worth keeping, notes whose transcript came back empty, and recordings not transcribed yet, with what was said in each. Checking sends each transcript (sampled when long) and its summary to your AI provider; the results stay on this device. Delete removes that note and its audio right away, and the deletion syncs to Google Drive when sync is on.</p>
       <div class="cleanup-actions-row">
+        <button id="cleanupCheckAll" class="cleanup-button" type="button" hidden>Check notes with AI</button>
         <button id="cleanupTranscribeAll" class="cleanup-button" type="button" hidden>Transcribe not yet transcribed</button>
       </div>
       <ul id="cleanupList" class="merge-list cleanup-list" aria-labelledby="cleanupHeading"></ul>

@@ -3402,11 +3402,19 @@ h1 {
 }
 
 .cleanup-actions-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
   padding: 0 24px 8px;
 }
 
-.cleanup-actions-row:has(> [hidden]) {
+.cleanup-actions-row:not(:has(> :not([hidden]))) {
   display: none;
+}
+
+.cleanup-reason {
+  margin-top: 4px;
+  font-size: 13px;
 }
 
 .cleanup-transcript {

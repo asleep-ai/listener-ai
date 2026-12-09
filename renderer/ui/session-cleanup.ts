@@ -1,67 +1,87 @@
-// "Clean up" dialog: lists recordings that are too short or whose transcript
-// came back empty (found by main), with what was said in each. Recordings not
-// transcribed yet can be transcribed one after another from here, so they can
-// be read before deciding. Each row has its own Delete button that removes
-// that recording right away; nothing is deleted in bulk.
+// "Clean up" dialog: lists notes in which the AI found nothing worth keeping,
+// notes whose transcript came back empty, and recordings not transcribed yet
+// (found by main), with what was said in each. "Check with AI" asks the small
+// judge model about notes it has not judged yet, a few at a time; recordings
+// not transcribed yet can be transcribed one after another and are judged as
+// each finishes. Each row has its own Delete button that removes that note
+// (or recording) right away; nothing is deleted in bulk.
 
-import type { CleanupCandidate } from '../../src/sessionCleanup';
+import type {
+  CleanupItem,
+  CleanupNote,
+  CleanupRecording,
+  UnjudgedNote,
+} from '../../src/sessionCleanup';
 import { requireAiSetup } from './config-modal';
 import { showToast } from './notifications';
 import { loadRecordings } from './recordings-list';
 import { transcribeWithFfmpegRetry } from './transcription-modal';
 
-function formatDuration(seconds: number, estimated: boolean): string {
-  const whole = Math.round(seconds);
-  const text = whole < 60 ? `${whole}s` : `${Math.floor(whole / 60)}m ${whole % 60}s`;
-  return estimated ? `about ${text}` : text;
+/** Judge calls in flight at once. */
+const CHECK_CONCURRENCY = 3;
+/** Consecutive failures that stop a check run (offline, bad key, quota). */
+const CHECK_FAILURE_LIMIT = 3;
+
+function rowKey(item: CleanupItem): string {
+  return item.kind === 'note' ? `note:${item.id}` : `recording:${item.path}`;
 }
 
-function describeCandidate(candidate: CleanupCandidate): string {
-  const parts = [
-    new Date(candidate.createdAt).toLocaleString(undefined, {
-      month: 'short',
-      day: 'numeric',
-      hour: 'numeric',
-      minute: '2-digit',
-    }),
-  ];
-  if (candidate.durationSeconds !== undefined) {
-    parts.push(formatDuration(candidate.durationSeconds, candidate.durationEstimated === true));
+function formatDuration(seconds: number): string {
+  const whole = Math.round(seconds);
+  return whole < 60 ? `about ${whole}s` : `about ${Math.floor(whole / 60)}m ${whole % 60}s`;
+}
+
+function describeItem(item: CleanupItem): string {
+  const parts: string[] = [];
+  if (item.createdAt) {
+    parts.push(
+      new Date(item.createdAt).toLocaleString(undefined, {
+        month: 'short',
+        day: 'numeric',
+        hour: 'numeric',
+        minute: '2-digit',
+      }),
+    );
   }
-  if (candidate.durationEstimated && !candidate.reasons.includes('empty-transcript')) {
-    parts.push('Length estimated from file size');
+  if (item.kind === 'recording') {
+    if (item.durationSeconds !== undefined) parts.push(formatDuration(item.durationSeconds));
+    parts.push(item.empty ? 'Empty transcript' : 'Not transcribed');
+    if (!item.deletable && !item.transcribing) parts.push('Transcribe it to check before deleting');
+    return parts.join(' · ');
   }
-  if (candidate.reasons.includes('empty-transcript')) parts.push('Empty transcript');
-  if (candidate.hasNotes) parts.push('Has flagged notes');
+  if (item.empty) parts.push('Empty transcript');
+  if (item.hasNotes) parts.push('Has flagged notes');
+  if (!item.audioLocal) parts.push('Audio not on this device');
+  if (item.busy) parts.push('In use');
   return parts.join(' · ');
 }
 
 let transcriptBlockSeq = 0;
 
-// What was said, so a recording can be judged before it is deleted: a
-// three-line preview that expands in place, or why there is nothing to show.
-function transcriptBlock(candidate: CleanupCandidate): HTMLElement {
+// What was said, so a note can be judged before it is deleted: a three-line
+// preview that expands in place, or why there is nothing to show.
+function transcriptBlock(item: CleanupItem): HTMLElement {
   const block = document.createElement('div');
   block.className = 'cleanup-transcript';
   const text = document.createElement('p');
   text.className = 'cleanup-transcript-text';
-  if (candidate.transcribing || !candidate.transcript) {
+  const transcript = item.kind === 'note' ? item.transcript : undefined;
+  if (!transcript) {
     text.classList.add('is-missing');
-    text.textContent = candidate.transcribing
-      ? 'Transcribing…'
-      : candidate.transcribed
-        ? 'Transcript came back empty.'
-        : 'Not transcribed yet.';
+    text.textContent =
+      item.kind === 'recording' && item.transcribing
+        ? 'Transcribing…'
+        : item.empty
+          ? 'Transcript came back empty.'
+          : 'Not transcribed yet.';
     block.appendChild(text);
     return block;
   }
   text.id = `cleanup-transcript-${++transcriptBlockSeq}`;
-  text.textContent = candidate.transcriptTruncated
-    ? `${candidate.transcript}…`
-    : candidate.transcript;
+  text.textContent = (item as CleanupNote).transcriptTruncated ? `${transcript}…` : transcript;
   block.appendChild(text);
   // Long enough to be clamped: offer the rest in place.
-  if (candidate.transcript.length > 160 || candidate.transcript.split('\n').length > 3) {
+  if (transcript.length > 160 || transcript.split('\n').length > 3) {
     text.classList.add('is-clamped');
     const toggle = document.createElement('button');
     toggle.type = 'button';
@@ -90,26 +110,36 @@ async function openCleanupDialog(): Promise<void> {
   const modal = document.getElementById('cleanupModal') as HTMLDialogElement | null;
   const list = document.getElementById('cleanupList');
   const status = document.getElementById('cleanupStatus');
-  const threshold = document.getElementById('cleanupThreshold') as HTMLSelectElement | null;
   const doneBtn = document.getElementById('cleanupDone');
   const closeBtn = document.getElementById('cleanupClose');
+  const checkAllBtn = document.getElementById('cleanupCheckAll') as HTMLButtonElement | null;
   const transcribeAllBtn = document.getElementById(
     'cleanupTranscribeAll',
   ) as HTMLButtonElement | null;
-  if (!modal || !list || !status || !threshold || !doneBtn || !closeBtn || !transcribeAllBtn) {
+  if (!modal || !list || !status || !doneBtn || !closeBtn || !checkAllBtn || !transcribeAllBtn) {
     return;
   }
   if (modal.open) return;
 
   let loadToken = 0;
-  let candidates: CleanupCandidate[] = [];
-  let batchRunning = false;
-  // Threshold the shown list was built with; main re-checks against it.
-  let shownThreshold = Number(threshold.value);
+  let items: CleanupItem[] = [];
+  let unjudged: UnjudgedNote[] = [];
+  let checking = false;
+  let transcribing = false;
+  // This opening of the dialog ended. The <dialog> element is shared, so a
+  // batch from an earlier opening checks this, not `modal.open`.
+  let closed = false;
+  // Rows deleted in this opening; a scan that started before the delete
+  // finished must not bring them back.
+  const deletedKeys = new Set<string>();
 
   const setStatus = (text: string, isError = false): void => {
     status.textContent = text;
     status.classList.toggle('error', isError);
+  };
+  const report = (text: string, isError = false): void => {
+    if (!closed) setStatus(text, isError);
+    else showToast(text, isError ? 'error' : undefined);
   };
 
   const showEmpty = (text: string): void => {
@@ -120,11 +150,15 @@ async function openCleanupDialog(): Promise<void> {
     list.appendChild(li);
   };
 
+  // Where keyboard focus goes when the list has nothing left to focus.
+  const fallbackFocus = (): HTMLElement =>
+    [checkAllBtn, transcribeAllBtn].find((b) => !b.hidden && !b.disabled) ?? doneBtn;
+
   const deleteButtons = (): HTMLButtonElement[] =>
     Array.from(list.querySelectorAll<HTMLButtonElement>('.cleanup-delete'));
 
   const deleteRow = async (
-    candidate: CleanupCandidate,
+    item: CleanupItem,
     li: HTMLElement,
     button: HTMLButtonElement,
   ): Promise<void> => {
@@ -132,33 +166,36 @@ async function openCleanupDialog(): Promise<void> {
     button.disabled = true;
     button.textContent = 'Deleting…';
     try {
-      const result = await window.electronAPI.deleteCleanupCandidates(
-        [candidate.path],
-        shownThreshold,
+      const result = await window.electronAPI.deleteCleanupItem(
+        item.kind === 'note'
+          ? { kind: 'note', id: item.id, generationId: item.generationId }
+          : { kind: 'recording', path: item.path },
       );
-      const error = !result.success
-        ? result.error
-        : result.failed.length > 0
-          ? result.failed[0].error
-          : undefined;
-      if (error) {
+      if (!result.success) {
         button.disabled = false;
         button.textContent = 'Delete';
-        if (modal.open) setStatus(`Couldn't delete "${candidate.title}": ${error}`, true);
-        else showToast(`Couldn't delete "${candidate.title}": ${error}`, 'error');
+        report(`Couldn't delete "${item.title}": ${result.error}`, true);
         return;
       }
+      deletedKeys.add(rowKey(item));
+      items = items.filter((other) => rowKey(other) !== rowKey(item));
       void loadRecordings();
-      if (!modal.open || !li.isConnected) return;
+      if (closed || !li.isConnected) return;
       // Keep keyboard focus in the list: the next row's Delete, else the
-      // previous one, else the length picker.
+      // previous one, else the first action button.
       const buttons = deleteButtons();
       const index = buttons.indexOf(button);
-      const next = buttons[index + 1] ?? buttons[index - 1];
+      const enabled = (b: HTMLButtonElement | undefined) => (b && !b.disabled ? b : undefined);
+      const next =
+        buttons.slice(index + 1).find((b) => enabled(b)) ??
+        buttons
+          .slice(0, index)
+          .reverse()
+          .find((b) => enabled(b));
       li.remove();
-      setStatus(`Deleted "${candidate.title}".`);
+      setStatus(`Deleted "${item.title}".`);
       if (deleteButtons().length === 0) showEmpty('Nothing left to clean up.');
-      (next ?? threshold).focus();
+      (next ?? fallbackFocus()).focus();
     } catch (err) {
       button.disabled = false;
       button.textContent = 'Delete';
@@ -166,148 +203,253 @@ async function openCleanupDialog(): Promise<void> {
     }
   };
 
-  const untranscribed = (): CleanupCandidate[] =>
-    candidates.filter((c) => !c.transcribed && !c.transcribing);
+  const untranscribed = (): CleanupRecording[] =>
+    items.filter(
+      (item): item is CleanupRecording =>
+        item.kind === 'recording' && !item.transcribing && !item.empty,
+    );
 
-  const updateTranscribeAll = (): void => {
-    const pending = untranscribed().length;
-    transcribeAllBtn.hidden = pending === 0 && !batchRunning;
-    transcribeAllBtn.disabled = batchRunning;
-    transcribeAllBtn.textContent = batchRunning
+  const updateActions = (): void => {
+    const pendingChecks = unjudged.length;
+    checkAllBtn.hidden = pendingChecks === 0 && !checking;
+    checkAllBtn.disabled = checking || transcribing;
+    checkAllBtn.textContent = checking
+      ? 'Checking…'
+      : `Check ${pendingChecks} note${pendingChecks === 1 ? '' : 's'} with AI`;
+    const pendingTranscriptions = untranscribed().length;
+    transcribeAllBtn.hidden = pendingTranscriptions === 0 && !transcribing;
+    transcribeAllBtn.disabled = transcribing || checking;
+    transcribeAllBtn.textContent = transcribing
       ? 'Transcribing…'
-      : `Transcribe ${pending} not yet transcribed`;
+      : `Transcribe ${pendingTranscriptions} not yet transcribed`;
   };
 
   const render = (): void => {
     // A refresh while the user is in the list keeps focus on the same row.
-    const focusedPath = list.contains(document.activeElement)
-      ? (document.activeElement?.closest<HTMLElement>('li')?.dataset.path ?? null)
+    const focusedKey = list.contains(document.activeElement)
+      ? (document.activeElement?.closest<HTMLElement>('li')?.dataset.key ?? null)
       : null;
     list.innerHTML = '';
-    updateTranscribeAll();
-    if (candidates.length === 0) {
-      showEmpty('Nothing to clean up.');
-      if (focusedPath !== null) threshold.focus();
+    updateActions();
+    if (items.length === 0) {
+      showEmpty(
+        unjudged.length > 0
+          ? 'Nothing found yet. Check notes with AI to look further.'
+          : 'Nothing to clean up.',
+      );
+      if (focusedKey !== null) fallbackFocus().focus();
       return;
     }
-    for (const candidate of candidates) {
+    for (const item of items) {
       const li = document.createElement('li');
-      li.dataset.path = candidate.path;
+      li.dataset.key = rowKey(item);
       const info = document.createElement('div');
       info.className = 'merge-list-item-info';
       const title = document.createElement('div');
       title.className = 'merge-list-item-title';
-      title.textContent = candidate.title;
+      title.textContent = item.title;
       const meta = document.createElement('div');
       meta.className = 'merge-list-item-meta';
-      meta.textContent = describeCandidate(candidate);
-      info.append(title, meta, transcriptBlock(candidate));
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.className = 'cleanup-delete';
-      button.textContent = 'Delete';
-      button.setAttribute('aria-label', `Delete ${candidate.title}, ${meta.textContent}`);
-      // Main refuses to delete a recording that is being transcribed.
-      button.disabled = candidate.transcribing === true;
-      button.addEventListener('click', () => {
-        void deleteRow(candidate, li, button);
-      });
-      li.append(info, button);
+      meta.textContent = describeItem(item);
+      info.append(title, meta);
+      if (item.kind === 'note' && item.reason) {
+        const reason = document.createElement('p');
+        reason.className = 'cleanup-reason';
+        reason.textContent = `AI: ${item.reason}`;
+        info.appendChild(reason);
+      }
+      info.appendChild(transcriptBlock(item));
+      li.appendChild(info);
+      // A long recording never transcribed may be a whole meeting: it gets no
+      // Delete until it has been transcribed and checked.
+      if (item.kind === 'note' || item.deletable || item.transcribing) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'cleanup-delete';
+        button.textContent = 'Delete';
+        button.setAttribute('aria-label', `Delete ${item.title}, ${meta.textContent}`);
+        // Main refuses to delete a row that is in use or being transcribed.
+        button.disabled = item.kind === 'note' ? item.busy === true : item.transcribing === true;
+        button.addEventListener('click', () => {
+          void deleteRow(item, li, button);
+        });
+        li.appendChild(button);
+      }
       list.appendChild(li);
     }
-    if (focusedPath !== null) {
+    if (focusedKey !== null) {
       const row = Array.from(list.querySelectorAll<HTMLElement>('li')).find(
-        (li) => li.dataset.path === focusedPath,
+        (li) => li.dataset.key === focusedKey,
       );
       const target = row?.querySelector<HTMLButtonElement>('.cleanup-delete:not(:disabled)');
-      (target ?? threshold).focus();
+      (target ?? fallbackFocus()).focus();
     }
   };
 
-  // `quiet` refreshes in place during a transcription batch: no placeholder,
-  // and the batch keeps the status line.
+  // `quiet` refreshes in place during a batch: no placeholder, and the batch
+  // keeps the status line.
   const load = async ({ quiet = false } = {}): Promise<void> => {
     const token = ++loadToken;
-    const requested = Number(threshold.value);
     if (!quiet) {
-      showEmpty('Looking for short or empty recordings…');
+      showEmpty('Looking for recordings to clean up…');
       setStatus('');
     }
     try {
-      const result = await window.electronAPI.findCleanupCandidates(requested);
-      if (token !== loadToken || !modal.open) return;
+      const result = await window.electronAPI.scanCleanup();
+      if (token !== loadToken || closed) return;
       if (!result.success) {
         showEmpty('Could not check recordings.');
         setStatus(result.error, true);
         return;
       }
-      shownThreshold = requested;
-      candidates = result.candidates;
+      items = result.items.filter((item) => !deletedKeys.has(rowKey(item)));
+      unjudged = result.unjudged;
       render();
       if (quiet) return;
-      const count = candidates.length;
+      const count = items.length;
+      const pending = unjudged.length;
       setStatus(
-        count === 0 ? 'No recordings match.' : `${count} recording${count === 1 ? '' : 's'} found.`,
+        (count === 0 ? 'Nothing found.' : `${count} found.`) +
+          (pending > 0
+            ? ` ${pending} note${pending === 1 ? ' has' : 's have'} not been checked with AI yet.`
+            : ''),
       );
     } catch (err) {
-      if (token !== loadToken || !modal.open) return;
+      if (token !== loadToken || closed) return;
       showEmpty('Could not check recordings.');
       setStatus(err instanceof Error ? err.message : String(err), true);
     }
   };
 
-  const onThresholdChange = (): void => {
-    void load({ quiet: batchRunning });
+  // Applies one judge result: a note with nothing worth keeping joins the
+  // list, one worth keeping stays out of it.
+  const applyJudged = (id: string, item: CleanupNote | undefined): void => {
+    unjudged = unjudged.filter((n) => n.id !== id);
+    items = items.filter((other) => !(other.kind === 'note' && other.id === id));
+    if (item) {
+      items.push(item);
+      items.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    }
+    if (!closed) render();
+  };
+
+  // Asks the judge about each note, CHECK_CONCURRENCY at a time. Closing the
+  // dialog stops new checks from starting; ones in flight still finish and
+  // are cached in main.
+  const runChecks = async (ids: string[]): Promise<{ found: number; failures: string[] }> => {
+    const queue = [...ids];
+    let found = 0;
+    let checked = 0;
+    let consecutiveFailures = 0;
+    const failures: string[] = [];
+    const worker = async (): Promise<void> => {
+      for (;;) {
+        if (closed || consecutiveFailures >= CHECK_FAILURE_LIMIT) return;
+        const id = queue.shift();
+        if (id === undefined) return;
+        try {
+          const result = await window.electronAPI.judgeCleanupNote(id);
+          if (result.success) {
+            consecutiveFailures = 0;
+            if (result.item) found++;
+            applyJudged(id, result.item);
+          } else {
+            consecutiveFailures++;
+            failures.push(result.error);
+          }
+        } catch (err) {
+          consecutiveFailures++;
+          failures.push(err instanceof Error ? err.message : String(err));
+        }
+        checked++;
+        if (!closed) {
+          setStatus(`Checked ${checked} of ${ids.length}… ${found} with nothing worth keeping.`);
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(CHECK_CONCURRENCY, ids.length) }, worker));
+    return { found, failures };
+  };
+
+  const onCheckAll = async (): Promise<void> => {
+    if (checking || transcribing || unjudged.length === 0) return;
+    if (!(await requireAiSetup({ transcription: false }))) return;
+    if (closed) return;
+    checking = true;
+    updateActions();
+    const ids = unjudged.map((n) => n.id);
+    const { found, failures } = await runChecks(ids);
+    checking = false;
+    if (!closed) updateActions();
+    report(
+      `Checked ${ids.length - unjudged.length} of ${ids.length}: ${found} with nothing worth keeping.` +
+        (failures.length > 0 ? ` ${failures.length} could not be checked: ${failures[0]}` : ''),
+      failures.length > 0,
+    );
   };
 
   // Transcribes the listed recordings that have no transcript yet, one at a
-  // time, refreshing the list after each so its transcript can be read right
-  // away. Closing the dialog stops new ones from starting; a transcription
-  // already running finishes in main.
+  // time, and has the AI check each new note as it is saved, so the list
+  // shows right away whether it is worth keeping. Closing the dialog stops
+  // new ones from starting; a transcription already running finishes in main.
   const onTranscribeAll = async (): Promise<void> => {
-    if (batchRunning || untranscribed().length === 0) return;
+    if (transcribing || checking || untranscribed().length === 0) return;
     if (!(await requireAiSetup({ transcription: true }))) return;
-    if (!modal.open) return;
-    const queue = untranscribed().map((c) => c.path);
-    batchRunning = true;
-    updateTranscribeAll();
+    if (closed) return;
+    const queue = untranscribed().map((r) => r.path);
+    transcribing = true;
+    updateActions();
     let done = 0;
+    let found = 0;
     const failures: string[] = [];
     for (const [index, filePath] of queue.entries()) {
-      if (!modal.open) break;
+      if (closed) break;
       // Skip a row deleted or transcribed elsewhere since the batch started.
-      if (!untranscribed().some((c) => c.path === filePath)) continue;
+      if (!untranscribed().some((r) => r.path === filePath)) continue;
       setStatus(`Transcribing ${index + 1} of ${queue.length}…`);
-      const run = transcribeWithFfmpegRetry(filePath, () => modal.open);
+      const run = transcribeWithFfmpegRetry(filePath, () => !closed);
       // Main admits the job before this scan runs, so the row shows it.
       void load({ quiet: true });
       try {
         const result = await run;
-        if (result.success) done++;
-        else if (!result.cancelled) failures.push(result.error || 'Unknown error');
+        if (result.success) {
+          done++;
+          if (!closed) await load({ quiet: true });
+          if (result.folderName && !closed) {
+            setStatus(`Checking transcript ${index + 1} of ${queue.length} with AI…`);
+            const checked = await runChecks([result.folderName]);
+            found += checked.found;
+            failures.push(...checked.failures);
+          }
+        } else if (!result.cancelled) {
+          failures.push(result.error || 'Unknown error');
+        }
       } catch (err) {
         failures.push(err instanceof Error ? err.message : String(err));
       }
-      if (modal.open) await load({ quiet: true });
+      if (!closed) await load({ quiet: true });
     }
-    batchRunning = false;
-    const summary =
-      `Transcribed ${done} of ${queue.length}.` +
-      (failures.length > 0 ? ` ${failures.length} failed: ${failures[0]}` : '');
-    if (modal.open) {
-      updateTranscribeAll();
-      setStatus(summary, failures.length > 0);
-    } else {
-      showToast(summary, failures.length > 0 ? 'error' : undefined);
-    }
+    transcribing = false;
+    if (!closed) updateActions();
+    report(
+      `Transcribed ${done} of ${queue.length}` +
+        (done > 0 ? `; ${found} with nothing worth keeping.` : '.') +
+        (failures.length > 0 ? ` ${failures.length} failed: ${failures[0]}` : ''),
+      failures.length > 0,
+    );
+  };
+
+  const onCheckAllClick = (): void => {
+    void onCheckAll();
   };
   const onTranscribeAllClick = (): void => {
     void onTranscribeAll();
   };
 
   const cleanup = (): void => {
+    closed = true;
     loadToken++;
-    threshold.removeEventListener('change', onThresholdChange);
+    checkAllBtn.removeEventListener('click', onCheckAllClick);
     transcribeAllBtn.removeEventListener('click', onTranscribeAllClick);
     doneBtn.removeEventListener('click', close);
     closeBtn.removeEventListener('click', close);
@@ -324,7 +466,7 @@ async function openCleanupDialog(): Promise<void> {
     close();
   }
 
-  threshold.addEventListener('change', onThresholdChange);
+  checkAllBtn.addEventListener('click', onCheckAllClick);
   transcribeAllBtn.addEventListener('click', onTranscribeAllClick);
   doneBtn.addEventListener('click', close);
   closeBtn.addEventListener('click', close);

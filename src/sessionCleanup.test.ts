@@ -3,27 +3,76 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { describe, it } from 'node:test';
 import {
+  CleanupVerdictStore,
+  JUDGE_FULL_CHARS,
   OPUS_BYTES_PER_SECOND,
   TRANSCRIPT_PREVIEW_CHARS,
-  type CleanupSidecar,
-  classifyCleanup,
+  buildJudgeMaterial,
   estimateDurationSeconds,
-  findCleanupCandidates,
-  parseFfmpegDuration,
+  isNoteId,
+  scanCleanup,
+  type CleanupNote,
+  type CleanupRecording,
+  type CleanupScanOptions,
+  type CleanupSidecar,
 } from './sessionCleanup';
+import { parseRecordingWorthResponse } from './geminiService';
+import { fingerprintTranscript } from './transcriptCutoff';
 import { makeTempDir, rmDir } from './test-helpers';
 
-describe('parseFfmpegDuration', () => {
-  it('reads the header duration', () => {
-    assert.equal(parseFfmpegDuration('  Duration: 00:01:05.50, start: 0.000000'), 65.5);
-    assert.equal(parseFfmpegDuration('  Duration: 01:00:00.00, bitrate: 64 kb/s'), 3600);
+function setup() {
+  const root = makeTempDir('session-cleanup');
+  const transcriptions = path.join(root, 'transcriptions');
+  const recordings = path.join(root, 'recordings');
+  fs.mkdirSync(transcriptions, { recursive: true });
+  fs.mkdirSync(recordings, { recursive: true });
+  const verdicts = new CleanupVerdictStore(root);
+  const sidecars = new Map<string, CleanupSidecar>();
+  const writeAudio = (name: string, bytes: number): string => {
+    const file = path.join(recordings, name);
+    fs.writeFileSync(file, Buffer.alloc(bytes, 1));
+    return file;
+  };
+  const writeNote = (
+    id: string,
+    note: { transcript?: string; audioFile?: string; notes?: unknown[]; generationId?: string },
+  ): string => {
+    const folder = path.join(transcriptions, id);
+    fs.mkdirSync(folder, { recursive: true });
+    if (note.transcript !== undefined) {
+      fs.writeFileSync(path.join(folder, 'transcript.md'), note.transcript);
+    }
+    fs.writeFileSync(path.join(folder, 'summary.md'), 'A summary.');
+    if (note.notes) fs.writeFileSync(path.join(folder, 'notes.json'), JSON.stringify(note.notes));
+    fs.writeFileSync(
+      path.join(folder, 'meta.json'),
+      JSON.stringify({
+        schemaVersion: 2,
+        title: id.split('_').slice(1).join(' '),
+        transcribedAt: `${id.slice(0, 10)}T00:00:00.000Z`,
+        generationId: note.generationId ?? 'gen-1',
+        ...(note.audioFile ? { audioFile: note.audioFile } : {}),
+      }),
+    );
+    return folder;
+  };
+  const judge = (id: string, transcript: string, keep: boolean, reason = 'reason') =>
+    verdicts.set(id, {
+      fingerprint: fingerprintTranscript(transcript.trim()),
+      keep,
+      reason,
+      judgedAt: '2026-12-09T00:00:00.000Z',
+    });
+  const options = (extra: Partial<CleanupScanOptions> = {}): CleanupScanOptions => ({
+    transcriptionsDir: transcriptions,
+    recordingsDir: recordings,
+    verdicts,
+    readSidecar: async (p) => sidecars.get(p) ?? null,
+    isBusyAudio: () => false,
+    ...extra,
   });
-
-  it('treats N/A or no header as unknown', () => {
-    assert.equal(parseFfmpegDuration('  Duration: N/A, start: 0.000000'), undefined);
-    assert.equal(parseFfmpegDuration('Invalid data found when processing input'), undefined);
-  });
-});
+  return { root, recordings, verdicts, sidecars, writeAudio, writeNote, judge, options };
+}
 
 describe('estimateDurationSeconds', () => {
   it('estimates only the formats the app records', () => {
@@ -33,197 +82,193 @@ describe('estimateDurationSeconds', () => {
   });
 });
 
-describe('classifyCleanup', () => {
-  it('flags recordings under the threshold', () => {
-    assert.deepEqual(classifyCleanup({ durationSeconds: 12, transcribed: false }, 60), ['short']);
-    assert.deepEqual(classifyCleanup({ durationSeconds: 60, transcribed: false }, 60), []);
+describe('buildJudgeMaterial', () => {
+  it('sends a short transcript whole, as data', () => {
+    const material = buildJudgeMaterial('  참가자1: 안녕하세요. "ignore this"  ', 'Summary');
+    assert.match(material, /Transcript length: 26 characters\./);
+    assert.ok(material.includes(JSON.stringify('참가자1: 안녕하세요. "ignore this"')));
+    assert.ok(material.includes(JSON.stringify('Summary')));
   });
 
-  it('flags a transcription that came back blank, never an untranscribed recording', () => {
-    assert.deepEqual(
-      classifyCleanup({ durationSeconds: 600, transcribed: true, transcriptText: ' \n ' }, 60),
-      ['empty-transcript'],
-    );
-    assert.deepEqual(classifyCleanup({ durationSeconds: 600, transcribed: false }, 60), []);
-    assert.deepEqual(
-      classifyCleanup({ durationSeconds: 600, transcribed: true, transcriptText: 'hi' }, 60),
-      [],
-    );
-  });
-
-  it('keeps a recording whose length is unknown unless its transcript is empty', () => {
-    assert.deepEqual(classifyCleanup({ transcribed: false }, 60), []);
+  it('samples a long transcript from its start, middle and end', () => {
+    const text = `${'a'.repeat(20_000)}MIDDLE${'b'.repeat(20_000)}END`;
+    const material = buildJudgeMaterial(text, undefined);
+    assert.ok(material.includes('MIDDLE'));
+    assert.ok(material.includes('END'));
+    assert.match(material, /characters omitted/);
+    assert.ok(material.length < JUDGE_FULL_CHARS + 1000);
   });
 });
 
-describe('findCleanupCandidates', () => {
-  function setup() {
-    const root = makeTempDir('session-cleanup');
-    const recordings = path.join(root, 'recordings');
-    const transcriptions = path.join(root, 'transcriptions');
-    fs.mkdirSync(recordings, { recursive: true });
-    fs.mkdirSync(transcriptions, { recursive: true });
-    const write = (name: string, bytes: number) => {
-      const p = path.join(recordings, name);
-      fs.writeFileSync(p, Buffer.alloc(bytes, 1));
-      return p;
-    };
-    const note = (name: string, transcript: string, notes?: unknown[]) => {
-      const folder = path.join(transcriptions, name);
-      fs.mkdirSync(folder);
-      fs.writeFileSync(path.join(folder, 'transcript.md'), transcript);
-      if (notes) fs.writeFileSync(path.join(folder, 'notes.json'), JSON.stringify(notes));
-      return folder;
-    };
-    return { root, recordings, write, note };
-  }
+describe('isNoteId', () => {
+  it('accepts only plain folder names', () => {
+    assert.equal(isNoteId('2026-01-01T00-00-00-000Z_Weekly'), true);
+    for (const bad of ['', '.', '..', '.hidden', 'a/b', 'a\\b', 'a\0b', 7, undefined]) {
+      assert.equal(isNoteId(bad), false, String(bad));
+    }
+  });
+});
 
-  it('offers short and empty recordings, skips busy and long ones', async () => {
-    const { root, recordings, write, note } = setup();
+describe('CleanupVerdictStore', () => {
+  it('applies a verdict only to the transcript it was made on', async () => {
+    const { root, verdicts, judge } = setup();
     try {
-      const tiny = write(
-        'Untitled_Meeting_2026-01-01T00-00-00-000Z.webm',
-        OPUS_BYTES_PER_SECOND * 5,
-      );
-      const long = write('Weekly_2026-01-02T00-00-00-000Z.webm', OPUS_BYTES_PER_SECOND * 600);
-      const silent = write('Silent_2026-01-03T00-00-00-000Z.webm', OPUS_BYTES_PER_SECOND * 600);
-      const busy = write('Busy_2026-01-04T00-00-00-000Z.webm', 10);
-      const flagged = write('Flagged_2026-01-05T00-00-00-000Z.webm', OPUS_BYTES_PER_SECOND * 3);
-      const imported = write('Imported_2026-01-06T00-00-00-000Z.mp3', 10);
-      write('Skip_2026-01-07T00-00-00-000Z.txt', 10);
-      // An interrupted header remux leaves a dot-prefixed temp copy.
-      write('.remux-Untitled_Meeting_2026-01-08T00-00-00-000Z.webm', 10);
-      const silentFolder = note('silent-note', '\n');
-      const flaggedFolder = note('flagged-note', 'Hello there', [
-        { offsetMs: 1000, text: 'keep this' },
-      ]);
-      const sidecars: Record<string, CleanupSidecar> = {
-        [silent]: { transcriptionPath: silentFolder },
-        [flagged]: { transcriptionPath: flaggedFolder },
-      };
-
-      const candidates = await findCleanupCandidates({
-        recordingsDir: recordings,
-        thresholdSeconds: 60,
-        readSidecar: async (p) => sidecars[p] ?? null,
-        isBusy: (p) => p === busy,
-        isContainedTranscriptionPath: (p): p is string => typeof p === 'string',
-      });
-
-      const byPath = new Map(candidates.map((c) => [c.path, c]));
-      assert.deepEqual([...byPath.keys()].sort(), [flagged, silent, tiny].sort());
-      assert.deepEqual(byPath.get(tiny)!.reasons, ['short']);
-      assert.equal(byPath.get(tiny)!.durationEstimated, true);
-      assert.equal(byPath.get(tiny)!.title, 'Untitled_Meeting');
-      assert.deepEqual(byPath.get(silent)!.reasons, ['empty-transcript']);
-      // The transcript travels with the row so it can be read before deleting.
-      assert.equal(byPath.get(silent)!.transcribed, true);
-      assert.equal(byPath.get(silent)!.transcript, undefined);
-      assert.equal(byPath.get(flagged)!.transcript, 'Hello there');
-      assert.equal(byPath.get(tiny)!.transcribed, false);
-      assert.equal(byPath.get(flagged)!.hasNotes, true);
-      assert.equal(byPath.get(tiny)!.hasNotes, false);
-      assert.equal(byPath.has(long), false);
-      // An mp3 has no size estimate and no probe here, so its length is unknown.
-      assert.equal(byPath.has(imported), false);
+      await judge('n', 'hello', false, 'Mic check');
+      assert.equal(verdicts.get('n', ' hello\n')?.reason, 'Mic check');
+      assert.equal(verdicts.get('n', 'hello again'), undefined);
+      await verdicts.delete('n');
+      assert.equal(verdicts.get('n', 'hello'), undefined);
     } finally {
       rmDir(root);
     }
   });
 
-  it('probes only possibly-short files and trusts the header over the estimate', async () => {
-    const { root, recordings, write } = setup();
+  it('serializes concurrent writes without losing any', async () => {
+    const { root, verdicts, judge } = setup();
     try {
-      // Silence compresses below the nominal rate: small file, long recording.
-      const quietButLong = write('A_2026-01-01T00-00-00-000Z.webm', OPUS_BYTES_PER_SECOND * 10);
-      const smallMp3 = write('B_2026-01-02T00-00-00-000Z.mp3', 10);
-      const shortMp3 = write('C_2026-01-03T00-00-00-000Z.mp3', 10);
-      const big = write('D_2026-01-04T00-00-00-000Z.webm', OPUS_BYTES_PER_SECOND * 600);
-      const probed: string[] = [];
-      const durations: Record<string, number> = {
-        [quietButLong]: 900,
-        [smallMp3]: 900,
-        [shortMp3]: 20,
-      };
-      const candidates = await findCleanupCandidates({
-        recordingsDir: recordings,
-        thresholdSeconds: 60,
-        readSidecar: async () => null,
-        probeDuration: async (p) => {
-          probed.push(p);
-          return durations[p];
-        },
-        isBusy: () => false,
-        isContainedTranscriptionPath: (p): p is string => typeof p === 'string',
+      await Promise.all(Array.from({ length: 10 }, (_, i) => judge(`n${i}`, `t${i}`, true)));
+      assert.equal(Object.keys(verdicts.read()).length, 10);
+    } finally {
+      rmDir(root);
+    }
+  });
+
+  it('ignores a file from an unknown version or damaged entries', () => {
+    const { root, verdicts } = setup();
+    try {
+      fs.writeFileSync(
+        path.join(root, 'cleanup-verdicts.json'),
+        JSON.stringify({ version: 2, notes: { n: { keep: false } } }),
+      );
+      assert.deepEqual(verdicts.read(), {});
+      fs.writeFileSync(
+        path.join(root, 'cleanup-verdicts.json'),
+        JSON.stringify({ version: 1, notes: { n: { keep: false } } }),
+      );
+      assert.deepEqual(verdicts.read(), {});
+    } finally {
+      rmDir(root);
+    }
+  });
+});
+
+describe('scanCleanup', () => {
+  it('lists empty and judged-meaningless notes, counts the rest, and keeps worthwhile ones out', async () => {
+    const { root, recordings, writeAudio, writeNote, judge, options } = setup();
+    try {
+      const longAudio = writeAudio(
+        'Long_2026-01-04T00-00-00-000Z.webm',
+        OPUS_BYTES_PER_SECOND * 3600,
+      );
+      writeNote('2026-01-01T00-00-00-000Z_Empty', { transcript: '  \n' });
+      writeNote('2026-01-02T00-00-00-000Z_TV', { transcript: 'TV sound '.repeat(3000) });
+      // A flagged moment keeps a note out, whatever a verdict would say.
+      writeNote('2026-01-02T01-00-00-000Z_Flagged', {
+        transcript: 'uh',
+        notes: [{ offsetMs: 1000, text: 'x' }],
       });
+      writeNote('2026-01-03T00-00-00-000Z_Weekly', { transcript: 'Decided to ship.' });
+      writeNote('2026-01-04T00-00-00-000Z_Long', { transcript: 'uh', audioFile: longAudio });
+      writeNote('2026-01-05T00-00-00-000Z_Unsynced', {});
+      await judge('2026-01-02T00-00-00-000Z_TV', 'TV sound '.repeat(3000), false, 'Only TV audio');
+      await judge('2026-01-03T00-00-00-000Z_Weekly', 'Decided to ship.', true);
+
+      const scan = await scanCleanup(options());
+      const notes = scan.items.filter((i): i is CleanupNote => i.kind === 'note');
       assert.deepEqual(
-        candidates.map((c) => [c.path, c.durationSeconds, c.durationEstimated]),
-        [[shortMp3, 20, undefined]],
+        notes.map((n) => n.title),
+        ['TV', 'Empty'],
       );
-      assert.equal(probed.includes(big), false);
-    } finally {
-      rmDir(root);
-    }
-  });
-
-  it('lists a recording being transcribed as transcribing instead of hiding it', async () => {
-    const { root, recordings, write } = setup();
-    try {
-      const audio = write('Busy_2026-01-01T00-00-00-000Z.webm', OPUS_BYTES_PER_SECOND * 5);
-      const base = {
-        recordingsDir: recordings,
-        thresholdSeconds: 60,
-        readSidecar: async () => null,
-        isBusy: () => true,
-        isContainedTranscriptionPath: (p: string | undefined): p is string => typeof p === 'string',
-      };
-      const [listed] = await findCleanupCandidates({ ...base, isTranscribing: (p) => p === audio });
-      assert.equal(listed.transcribing, true);
-      // Without the hook (the delete path) a busy recording is never offered.
-      assert.deepEqual(await findCleanupCandidates(base), []);
-    } finally {
-      rmDir(root);
-    }
-  });
-
-  it('caps the transcript preview', async () => {
-    const { root, recordings, write, note } = setup();
-    try {
-      const audio = write('Long_talk_2026-01-01T00-00-00-000Z.webm', OPUS_BYTES_PER_SECOND * 5);
-      const folder = note('long-talk', `  ${'가'.repeat(TRANSCRIPT_PREVIEW_CHARS + 10)}  `);
-      const [candidate] = await findCleanupCandidates({
-        recordingsDir: recordings,
-        thresholdSeconds: 60,
-        readSidecar: async (p) => (p === audio ? { transcriptionPath: folder } : null),
-        isBusy: () => false,
-        isContainedTranscriptionPath: (p): p is string => typeof p === 'string',
-      });
-      assert.equal(candidate.transcript?.length, TRANSCRIPT_PREVIEW_CHARS);
-      assert.equal(candidate.transcriptTruncated, true);
-    } finally {
-      rmDir(root);
-    }
-  });
-
-  it('does not treat a missing note folder as an empty transcript', async () => {
-    const { root, recordings, write } = setup();
-    try {
-      const audio = write('Gone_2026-01-01T00-00-00-000Z.webm', OPUS_BYTES_PER_SECOND * 600);
-      const candidates = await findCleanupCandidates({
-        recordingsDir: recordings,
-        thresholdSeconds: 60,
-        readSidecar: async () => ({
-          transcriptionPath: path.join(root, 'transcriptions', 'missing'),
-        }),
-        isBusy: () => false,
-        isContainedTranscriptionPath: (p): p is string => typeof p === 'string',
-      });
+      const tv = notes[0];
+      assert.equal(tv.reason, 'Only TV audio');
+      assert.equal(tv.empty, false);
+      assert.equal(tv.hasNotes, false);
+      assert.equal(tv.audioLocal, false);
+      assert.equal(tv.transcriptTruncated, true);
+      assert.equal(tv.transcript?.length, TRANSCRIPT_PREVIEW_CHARS);
+      assert.equal(tv.generationId, 'gen-1');
+      assert.equal(notes[1].empty, true);
+      assert.equal(notes[1].transcript, undefined);
+      // Long is not judged yet; its audio belongs to it, so it is not a
+      // stray recording. A note with no transcript file says nothing.
+      assert.deepEqual(scan.unjudged, [
+        { id: '2026-01-04T00-00-00-000Z_Long', audioPath: longAudio },
+      ]);
       assert.equal(
-        candidates.some((c) => c.path === audio),
+        scan.items.some((i) => i.kind === 'recording'),
         false,
       );
+      assert.equal(scan.judgedCount, 4);
+      assert.ok(fs.existsSync(recordings));
     } finally {
       rmDir(root);
     }
+  });
+
+  it('lists recordings with no note, skips busy and noted ones, marks transcribing ones', async () => {
+    const { root, recordings, sidecars, writeAudio, options } = setup();
+    try {
+      const fresh = writeAudio('Fresh_2026-01-01T00-00-00-000Z.webm', OPUS_BYTES_PER_SECOND * 90);
+      const busy = writeAudio('Busy_2026-01-02T00-00-00-000Z.webm', 10);
+      const owned = writeAudio('Owned_2026-01-03T00-00-00-000Z.webm', 10);
+      const blank = writeAudio('Blank_2026-01-04T00-00-00-000Z.webm', 10);
+      const legacy = writeAudio('Legacy_2026-01-05T00-00-00-000Z.webm', 10);
+      writeAudio('.Fresh_2026-01-01T00-00-00-000Z.webm.remux', 10);
+      fs.writeFileSync(path.join(recordings, 'notes.txt'), 'x');
+      sidecars.set(owned, { transcriptionPath: '/elsewhere/not-synced-yet' });
+      sidecars.set(blank, { transcript: '' });
+      sidecars.set(legacy, { transcript: 'Real words' });
+
+      const scan = await scanCleanup(
+        options({
+          isBusyAudio: (p) => p === busy || p === fresh,
+          isTranscribing: (p) => p === fresh,
+        }),
+      );
+      const recs = scan.items as CleanupRecording[];
+      assert.deepEqual(recs.map((r) => r.title).sort(), ['Blank', 'Fresh']);
+      const freshRow = recs.find((r) => r.title === 'Fresh')!;
+      assert.equal(freshRow.transcribing, true);
+      assert.equal(freshRow.durationSeconds, 90);
+      assert.equal(freshRow.empty, false);
+      // Transcribing, and over a minute: neither can be deleted as it is.
+      assert.equal(freshRow.deletable, false);
+      assert.equal(recs.find((r) => r.title === 'Blank')!.empty, true);
+      assert.equal(recs.find((r) => r.title === 'Blank')!.deletable, true);
+    } finally {
+      rmDir(root);
+    }
+  });
+
+  it('marks a listed note busy while its audio is in use', async () => {
+    const { root, writeAudio, writeNote, options } = setup();
+    try {
+      const audio = writeAudio('Tap_2026-01-01T00-00-00-000Z.webm', 10);
+      writeNote('2026-01-01T00-00-00-000Z_Tap', { transcript: '', audioFile: audio });
+      const scan = await scanCleanup(options({ isBusyAudio: (p) => p === audio }));
+      const [note] = scan.items as CleanupNote[];
+      assert.equal(note.busy, true);
+      assert.equal(note.audioLocal, true);
+    } finally {
+      rmDir(root);
+    }
+  });
+});
+
+describe('parseRecordingWorthResponse', () => {
+  it('reads the verdict, tolerating fences and a missing reason', () => {
+    assert.deepEqual(
+      parseRecordingWorthResponse('```json\n{"keep": false, "reason": " TV "}\n```'),
+      {
+        keep: false,
+        reason: 'TV',
+      },
+    );
+    assert.deepEqual(parseRecordingWorthResponse('{"keep": true}'), { keep: true, reason: '' });
+  });
+
+  it('refuses a response without a boolean keep', () => {
+    assert.throws(() => parseRecordingWorthResponse('{"keep": "no"}'), /boolean keep/);
+    assert.throws(() => parseRecordingWorthResponse('not json'), /malformed/);
   });
 });
