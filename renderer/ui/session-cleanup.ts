@@ -45,7 +45,7 @@ function describeItem(item: CleanupItem): string {
   }
   if (item.kind === 'recording') {
     if (item.durationSeconds !== undefined) parts.push(formatDuration(item.durationSeconds));
-    parts.push(item.empty ? 'Empty transcript' : 'Not transcribed');
+    parts.push(item.empty ? 'No speech found' : 'Not transcribed');
     if (!item.deletable && !item.transcribing) parts.push('Transcribe it to check before deleting');
     return parts.join(' · ');
   }
@@ -122,7 +122,9 @@ function transcriptBlock(item: CleanupItem): HTMLElement {
     item.kind === 'recording' && item.transcribing
       ? 'Transcribing…'
       : item.empty
-        ? 'Transcript came back empty.'
+        ? item.kind === 'recording'
+          ? 'No speech was found when it was transcribed.'
+          : 'Transcript came back empty.'
         : 'Not transcribed yet.';
   block.appendChild(text);
   return block;
@@ -475,6 +477,7 @@ async function openCleanupDialog(): Promise<void> {
     updateActions();
     let done = 0;
     let found = 0;
+    let noSpeech = 0;
     const failures: string[] = [];
     for (const [index, filePath] of queue.entries()) {
       if (closed) break;
@@ -495,6 +498,9 @@ async function openCleanupDialog(): Promise<void> {
             found += checked.found;
             failures.push(...checked.failures, ...(checked.stopped ? [checked.stopped] : []));
           }
+        } else if (result.errorDetails?.errorType === 'no-speech') {
+          // Main kept it as an empty transcript; the row now offers Delete.
+          noSpeech++;
         } else if (!result.cancelled) {
           failures.push(result.error || 'Unknown error');
         }
@@ -508,6 +514,7 @@ async function openCleanupDialog(): Promise<void> {
     report(
       `Transcribed ${done} of ${queue.length}` +
         (done > 0 ? `; ${found} with nothing worth keeping.` : '.') +
+        (noSpeech > 0 ? ` ${noSpeech} had no speech.` : '') +
         (failures.length > 0 ? ` ${failures.length} failed: ${failures[0]}` : ''),
       failures.length > 0,
     );

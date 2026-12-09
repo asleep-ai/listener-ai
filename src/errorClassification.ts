@@ -149,6 +149,14 @@ export function isProviderBillingError(error: unknown): boolean {
   return false;
 }
 
+/** True when the provider processed the audio and found no speech in it. */
+export function isNoSpeechError(error: unknown): boolean {
+  for (const e of causeChain(error)) {
+    if (e instanceof EmptyTranscriptionError) return true;
+  }
+  return false;
+}
+
 /**
  * True when a failed transcription came from the user's environment or
  * provider account (no speech in the audio, offline, provider overloaded or
@@ -156,10 +164,8 @@ export function isProviderBillingError(error: unknown): boolean {
  * with their own message; they are just not Sentry error reports.
  */
 export function isExpectedTranscriptionFailure(error: unknown): boolean {
-  for (const e of causeChain(error)) {
-    if (e instanceof EmptyTranscriptionError) return true;
-  }
   return (
+    isNoSpeechError(error) ||
     isNetworkUnreachableError(error) ||
     isProviderOverloadedError(error) ||
     isProviderBillingError(error)

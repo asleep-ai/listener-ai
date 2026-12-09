@@ -250,8 +250,11 @@ test('saved meetings remain available without a recordings directory', async () 
 // real provider for later cases.
 async function stubCleanupAi(app: import('@playwright/test').ElectronApplication): Promise<void> {
   await app.evaluate(({ app }) => {
-    const service = (process as any).mainModule.require(`${app.getAppPath()}/dist/geminiService.js`)
-      .GeminiService.prototype;
+    const gemini = (process as any).mainModule.require(`${app.getAppPath()}/dist/geminiService.js`);
+    const { EmptyTranscriptionError } = (process as any).mainModule.require(
+      `${app.getAppPath()}/dist/transcriptionErrors.js`,
+    );
+    const service = gemini.GeminiService.prototype;
     (globalThis as any).__cleanupOriginals = {
       judge: service.judgeRecordingWorth,
       transcribe: service.transcribeAudio,
@@ -263,14 +266,21 @@ async function stubCleanupAi(app: import('@playwright/test').ElectronApplication
         ? { keep: false, reason: 'Only background sound.' }
         : { keep: true, reason: 'A real discussion.' };
     };
-    service.transcribeAudio = async (file: string) => ({
-      transcript: `Speaker 1: Hello from ${file.split('/').pop()!.split('_')[0]}.`,
-      summary: 'Short check.',
-      keyPoints: [],
-      actionItems: [],
-      emoji: '',
-      suggestedTitle: '',
-    });
+    service.transcribeAudio = async (file: string) => {
+      const name = file.split('/').pop()!.split('_')[0];
+      // A silent recording fails the way the real service reports it.
+      if (name === 'Quiet') {
+        throw gemini.annotateTranscriptionError(new EmptyTranscriptionError('no speech'), 'gemini');
+      }
+      return {
+        transcript: `Speaker 1: Hello from ${name}.`,
+        summary: 'Short check.',
+        keyPoints: [],
+        actionItems: [],
+        emoji: '',
+        suggestedTitle: '',
+      };
+    };
   });
 }
 
@@ -396,6 +406,9 @@ test('Clean up transcribes recordings one by one and checks each new note with A
   const tap = join(recordings, 'Tap_2026-10-25T00-00-00-000Z.webm');
   writeFileSync(ping, Buffer.alloc(8000 * 4, 1));
   writeFileSync(tap, Buffer.alloc(8000 * 3, 1));
+  // Two minutes of nothing: too long to delete untranscribed.
+  const quiet = join(recordings, 'Quiet_2026-10-23T00-00-00-000Z.webm');
+  writeFileSync(quiet, Buffer.alloc(8000 * 120, 1));
   const { app, page } = await meetingApp.start();
   await stubCleanupAi(app);
   try {
@@ -408,12 +421,18 @@ test('Clean up transcribes recordings one by one and checks each new note with A
         .locator('.cleanup-transcript:not(.cleanup-summary) .cleanup-transcript-text');
     await expect(rowText('Ping')).toHaveText('Not transcribed yet.');
     const transcribeAll = page.locator('#cleanupTranscribeAll');
-    await expect(transcribeAll).toHaveText('Transcribe 2 not yet transcribed');
+    await expect(transcribeAll).toHaveText('Transcribe 3 not yet transcribed');
+    await expect(dialog.getByRole('button', { name: /^Delete Quiet/ })).toHaveCount(0);
     await transcribeAll.click();
 
     await expect(page.locator('#cleanupStatus')).toHaveText(
-      'Transcribed 2 of 2; 1 with nothing worth keeping.',
+      'Transcribed 2 of 3; 1 with nothing worth keeping. 1 had no speech.',
     );
+    // No speech is a result, not a failure: the row says so and can go.
+    await expect(rowText('Quiet')).toHaveText('No speech was found when it was transcribed.');
+    await dialog.getByRole('button', { name: /^Delete Quiet/ }).click();
+    await expect(dialog.locator('li').filter({ hasText: 'Quiet' })).toHaveCount(0);
+    expect(existsSync(quiet)).toBe(false);
     // Ping says nothing worth keeping and stays listed with what was said;
     // Tap's note was judged worth keeping and left the list.
     await expect(rowText('Ping')).toHaveText('Speaker 1: Hello from Ping.');

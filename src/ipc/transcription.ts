@@ -2,7 +2,7 @@ import { parseRecordingLiveHints, recordingHintsBelongToAudio } from '../recordi
 import * as fs from 'fs';
 import * as path from 'path';
 import { app, ipcMain } from 'electron';
-import { isExpectedTranscriptionFailure } from '../errorClassification';
+import { isExpectedTranscriptionFailure, isNoSpeechError } from '../errorClassification';
 import { withMeetingLock } from '../meetingLock';
 import { withNoteOperation } from '../noteOperationQueue';
 import { META_JSON } from '../outputService';
@@ -598,6 +598,7 @@ async function runTranscription(
       };
     }
     console.error('Error transcribing audio:', error);
+    if (isNoSpeechError(error)) await recordNoSpeech(filePath);
     // No speech, offline, provider overloaded or out of credit: the user gets
     // the specific message below, but these are not app defects to report.
     if (!isExpectedTranscriptionFailure(error)) {
@@ -611,6 +612,21 @@ async function runTranscription(
       error: error instanceof Error ? error.message : String(error),
       errorDetails: ctx.serializeTranscriptionError(error),
     };
+  }
+}
+
+// A recording with no note that the provider found no speech in keeps that
+// result as an empty transcript in its sidecar, so Clean up can offer it as
+// empty instead of asking to transcribe it again. A recording linked to a note
+// (a regenerate) or already holding text is left as it is.
+async function recordNoSpeech(audioPath: string): Promise<void> {
+  try {
+    const sidecar = await metadataService.getMetadata(audioPath);
+    if (sidecar?.transcriptionPath || sidecar?.transcript) return;
+    if (!fs.existsSync(audioPath)) return;
+    await metadataService.saveMetadata(audioPath, { transcript: '' });
+  } catch (err) {
+    console.warn('Failed to record a no-speech result:', err);
   }
 }
 

@@ -286,6 +286,40 @@ describe('transcribe-audio save/rename ordering', () => {
     assert.equal(sidecar.transcriptionPath, res.transcriptionPath);
   });
 
+  it('keeps a no-speech result as an empty transcript for a recording with no note', async () => {
+    const { EmptyTranscriptionError } =
+      require('../transcriptionErrors') as typeof import('../transcriptionErrors');
+    const mod = require('./transcription') as { register: (ctx: IpcContext) => void };
+    const silentCtx = (error: Error) =>
+      ({
+        ...makeCtx(),
+        ensureGeminiService: () => ({
+          transcribeAudio: async () => {
+            throw error;
+          },
+        }),
+      }) as unknown as IpcContext;
+    mod.register(silentCtx(new EmptyTranscriptionError('no speech')));
+    const silent = path.join(recordingsDir, `Silent_${TS}.webm`);
+    fs.writeFileSync(silent, 'audio-bytes');
+
+    const res = await transcribe(silent);
+
+    assert.equal(res.success, false);
+    const sidecar = JSON.parse(
+      fs.readFileSync(path.join(metadataDir, `Silent_${TS}.json`), 'utf-8'),
+    );
+    assert.equal(sidecar.transcript, '');
+    assert.equal(sidecar.transcriptionPath, undefined);
+
+    // Any other failure says nothing about the audio.
+    mod.register(silentCtx(new Error('network down')));
+    const other = path.join(recordingsDir, `Other_${TS}.webm`);
+    fs.writeFileSync(other, 'audio-bytes');
+    assert.equal((await transcribe(other)).success, false);
+    assert.equal(fs.existsSync(path.join(metadataDir, `Other_${TS}.json`)), false);
+  });
+
   it('keeps the original path when the rename fails', async () => {
     const untitled = path.join(recordingsDir, `Untitled_Meeting_${TS}.webm`);
     fs.writeFileSync(untitled, 'audio-bytes');
