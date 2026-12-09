@@ -1369,10 +1369,6 @@ h1 {
   line-height: 1.45;
 }
 
-.form-group .config-usage {
-  margin: 6px 0 0;
-}
-
 /* Help text in Settings needs to stay readable (WCAG AA on white). */
 .config-body .form-group small {
   color: #64748b;

@@ -18,6 +18,7 @@ import {
   type TranscriptionProvider,
   chatgptPlaceholderModel,
   normalizeTranscriptionProvider,
+  resolveBatchSttProvider,
   showLegacyCodexNotice,
 } from '../../src/aiProvider';
 import { applySettingsFields, parseLiveSttProvider, readSettingsFields } from './settings-fields';
@@ -808,8 +809,8 @@ export async function requireAiSetup({
     : !configCheck.transcriptionProvider && configCheck.transcriptionProviderIssue
       ? configCheck.transcriptionProviderIssue
       : configCheck.transcriptionProvider === 'soniox'
-        ? 'Transcription is set to Soniox, but no Soniox API key is saved. Add the key in Settings > AI connection, or choose another service under Transcription and summary.'
-        : 'The selected transcription service has no credentials saved. Add them in Settings > AI connection, or choose another service under Transcription and summary.';
+        ? 'Transcription is set to Soniox, but no Soniox API key is saved. Add the key in Settings > AI connection, or choose another service in Settings > Transcription.'
+        : 'The selected transcription service has no credentials saved. Add them in Settings > AI connection, or choose another service in Settings > Transcription.';
   // Open Settings on the exact setting that is missing.
   const focus = !configCheck.hasAiAuth
     ? configCheck.aiProvider === 'chatgpt'
@@ -1094,6 +1095,25 @@ function applyCredentialVisibility(): void {
   }
   updateTranscriptionProviderNotice();
   renderLegacyCodexNotice();
+  applyModelFieldVisibility();
+}
+
+// A model field is shown only beside the choice that runs it: Summary shows
+// the summary provider's model, and Recorded files shows the model of the
+// resolved transcription backend (none for Soniox, or when nothing can
+// transcribe). Hidden fields keep their values and are still saved.
+function applyModelFieldVisibility(): void {
+  if (!configModal || !aiProviderSelect) return;
+  const aiProvider = aiProviderSelect.value === 'chatgpt' ? 'chatgpt' : 'gemini';
+  const batch = isLegacyTranscriptionSelected()
+    ? undefined
+    : resolveBatchSttProvider(readTranscriptionProvider(), aiProvider).provider;
+  configModal.querySelectorAll<HTMLElement>('[data-summary-provider]').forEach((el) => {
+    el.hidden = el.dataset.summaryProvider !== aiProvider;
+  });
+  configModal.querySelectorAll<HTMLElement>('[data-batch-provider]').forEach((el) => {
+    el.hidden = el.dataset.batchProvider !== batch;
+  });
 }
 
 // Mirrors hasAiAuth() against the unsaved form so the badge clears as soon as

@@ -79,17 +79,40 @@ test('credential sections follow every provider that uses them', async () => {
       );
       await expect(window.locator('#geminiApiKey')).toHaveValue('gemini-e2e');
 
-      await window.getByRole('tab', { name: 'Transcription and summary' }).click();
+      // Model fields sit beside the choice that runs them, never on AI connection.
+      const aiPane = window.locator('#config-pane-ai');
+      const transcriptionPane = window.locator('#config-pane-transcription');
+      const summaryPane = window.locator('#config-pane-summary');
+      for (const id of ['geminiFlashModelSelect', 'openaiTranscriptionModelSelect']) {
+        await expect(transcriptionPane.locator(`#${id}`)).toHaveCount(1);
+        await expect(aiPane.locator(`#${id}`)).toHaveCount(0);
+      }
+      for (const id of ['geminiModelSelect', 'geminiThinkingLevel', 'chatgptModelSelect']) {
+        await expect(summaryPane.locator(`#${id}`)).toHaveCount(1);
+        await expect(aiPane.locator(`#${id}`)).toHaveCount(0);
+      }
+      await expect(summaryPane.locator('#summaryPrompt')).toHaveCount(1);
+      // Only the running provider's model shows: ChatGPT summaries, Gemini files.
+      await window.getByRole('tab', { name: 'Summary', exact: true }).click();
+      await expect(window.locator('#chatgptModelSelect')).toBeVisible();
+      await expect(window.locator('#geminiModelSelect')).toBeHidden();
+      await expect(window.locator('#geminiThinkingLevel')).toBeHidden();
+      await window.getByRole('tab', { name: 'Transcription', exact: true }).click();
+      await expect(window.locator('#geminiFlashModelSelect')).toBeVisible();
+      await expect(window.locator('#openaiTranscriptionModelSelect')).toBeHidden();
+
       await window.locator('#transcriptionProvider').selectOption('auto');
       // Auto under ChatGPT transcribes nothing, so Gemini is no longer used.
       await expect(window.locator('#transcriptionProviderNotice')).toContainText(
         'ChatGPT sign-in cannot transcribe audio',
       );
+      await expect(window.locator('#geminiFlashModelSelect')).toBeHidden();
+      await expect(window.locator('#openaiTranscriptionModelSelect')).toBeHidden();
       await window.getByRole('tab', { name: /AI connection/ }).click();
       await expect(gemini).toBeHidden();
 
       // Gemini Live brings the Gemini key back under ChatGPT summaries.
-      await window.getByRole('tab', { name: 'Transcription and summary' }).click();
+      await window.getByRole('tab', { name: 'Transcription', exact: true }).click();
       await window.locator('#liveSttProvider').selectOption('gemini');
       await window.getByRole('tab', { name: /AI connection/ }).click();
       await expect(gemini).toBeVisible();
@@ -98,8 +121,14 @@ test('credential sections follow every provider that uses them', async () => {
       // Gemini summaries with OpenAI API transcription: ChatGPT sign-in never
       // carries audio, so its section goes away and the OpenAI key is named.
       await window.locator('#aiProvider').selectOption('gemini');
-      await window.getByRole('tab', { name: 'Transcription and summary' }).click();
+      await window.getByRole('tab', { name: 'Transcription', exact: true }).click();
       await window.locator('#transcriptionProvider').selectOption('openai');
+      await expect(window.locator('#openaiTranscriptionModelSelect')).toBeVisible();
+      await expect(window.locator('#geminiFlashModelSelect')).toBeHidden();
+      await window.getByRole('tab', { name: 'Summary', exact: true }).click();
+      await expect(window.locator('#geminiModelSelect')).toBeVisible();
+      await expect(window.locator('#geminiThinkingLevel')).toBeVisible();
+      await expect(window.locator('#chatgptModelSelect')).toBeHidden();
       await window.getByRole('tab', { name: /AI connection/ }).click();
       await expect(chatgpt).toBeHidden();
       await expect(window.locator('#openaiUsage')).toHaveText('Used for transcribing recordings.');
@@ -119,7 +148,8 @@ test('tabs follow the ARIA keyboard model and the shortcut field does not trap f
     const tabs = dialog(window).getByRole('tab');
     await expect(tabs).toHaveText([
       /AI connection/,
-      'Transcription and summary',
+      'Transcription',
+      'Summary',
       'Recording',
       'Integrations',
       'Privacy and usage',
@@ -135,20 +165,30 @@ test('tabs follow the ARIA keyboard model and the shortcut field does not trap f
     await expect(window.locator('#config-pane-transcription')).toBeVisible();
     await expect(window.locator('#config-pane-ai')).toBeHidden();
     await expect(aiTab).toHaveAttribute('tabindex', '-1');
+    await window.keyboard.press('ArrowRight');
+    await expect(tabs.nth(2)).toBeFocused();
+    await expect(window.locator('#config-pane-summary')).toBeVisible();
+    await expect(window.locator('#config-pane-transcription')).toBeHidden();
     await window.keyboard.press('End');
-    await expect(tabs.nth(4)).toBeFocused();
+    await expect(tabs.nth(5)).toBeFocused();
     await expect(window.locator('#config-pane-advanced')).toBeVisible();
     await window.keyboard.press('ArrowRight');
     await expect(aiTab).toBeFocused();
     await window.keyboard.press('ArrowLeft');
-    await expect(tabs.nth(4)).toBeFocused();
+    await expect(tabs.nth(5)).toBeFocused();
     await window.keyboard.press('Home');
     await expect(aiTab).toBeFocused();
     await expect(window.locator('#config-pane-ai')).toBeVisible();
     // Only the selected tab is in the Tab order.
     await expect(dialog(window).locator('[role="tab"][tabindex="0"]')).toHaveCount(1);
+    // Every group of settings is a fieldset with a legend.
+    await expect(dialog(window).locator('fieldset:not(:has(> legend))')).toHaveCount(0);
+    await expect(window.locator('#config-pane-recording legend')).toHaveText([
+      'Shortcut',
+      'Length',
+    ]);
 
-    await tabs.nth(2).click();
+    await tabs.nth(3).click();
     const shortcut = window.locator('#globalShortcut');
     await shortcut.focus();
     await window.keyboard.press('a');
@@ -197,7 +237,7 @@ test('cancel discards edits, Save persists them, and an untouched Save is a no-o
       await openSettings(window);
       await window.getByRole('tab', { name: 'Recording' }).click();
       await window.locator('#maxRecordingMinutes').fill('30');
-      await window.getByRole('tab', { name: 'Transcription and summary' }).click();
+      await window.getByRole('tab', { name: 'Transcription', exact: true }).click();
       await window.locator('#knownWordsField').fill('Orca');
       await window.locator('#knownWordsField').press('Enter');
       await window.getByRole('tab', { name: 'Integrations' }).click();
@@ -261,8 +301,32 @@ test('missing credentials point to the field instead of an alert', async () => {
     await expect(window.locator('#configAiRequiredBadge')).toBeVisible();
     const before = readFileSync(configPath, 'utf8');
 
+    // The summary provider's help links to the tabs that hold its choices.
+    const providerHelp = window.locator('#aiProviderHelp');
+    await providerHelp.getByRole('button', { name: 'Summary', exact: true }).click();
+    await expect(window.locator('#config-tab-summary')).toHaveAttribute('aria-selected', 'true');
+    await expect(window.locator('#summaryPrompt')).toBeFocused();
+    await window
+      .locator('#config-pane-summary')
+      .getByRole('button', { name: 'AI connection' })
+      .click();
+    await expect(window.locator('#aiProvider')).toBeFocused();
+    await providerHelp.getByRole('button', { name: 'Transcription', exact: true }).click();
+    await expect(window.locator('#config-tab-transcription')).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    await expect(window.locator('#transcriptionProvider')).toBeFocused();
+
+    // Each field requireAiSetup can open Settings on lives on the expected tab.
+    const panes = await window.evaluate(() =>
+      ['geminiApiKey', 'chatgptLogin', 'openaiApiKey', 'sonioxApiKey', 'transcriptionProvider'].map(
+        (id) => document.getElementById(id)?.closest<HTMLElement>('.config-pane')?.dataset.pane,
+      ),
+    );
+    expect(panes).toEqual(['ai', 'ai', 'ai', 'ai', 'transcription']);
+
     // A notice on the Transcription tab links to the credential it needs.
-    await window.getByRole('tab', { name: 'Transcription and summary' }).click();
     await window.locator('#transcriptionProvider').selectOption('soniox');
     const link = window.locator('#transcriptionProviderNotice').getByRole('button', {
       name: 'Add a Soniox API key',
@@ -306,7 +370,14 @@ test('captures every Settings tab for visual review', async () => {
         await window.emulateMedia({ reducedMotion: 'reduce' });
         await window.setViewportSize({ width: 1100, height: 900 });
         await openSettings(window);
-        for (const tab of ['ai', 'transcription', 'recording', 'integrations', 'advanced']) {
+        for (const tab of [
+          'ai',
+          'transcription',
+          'summary',
+          'recording',
+          'integrations',
+          'advanced',
+        ]) {
           await window.locator(`#config-tab-${tab}`).click();
           await window
             .locator('.config-modal')
