@@ -39,6 +39,7 @@ import type {
   RecordingStateSnapshot,
 } from './recordingState';
 import type { FileInfoResult } from './services/fileInfoTypes';
+import type { CleanupNote, CleanupScan } from './sessionCleanup';
 import type { SyncProgressEvent } from './services/syncEngine';
 
 // Only the main process's explicit background-test opt-in passes this argument.
@@ -431,6 +432,26 @@ const api = {
     audioFilePath: string,
   ): Promise<{ success: true } | { success: false; error: string }> =>
     invoke('delete-meeting', audioFilePath),
+
+  // The Clean up dialog: notes with nothing worth keeping (cached AI
+  // verdicts), empty transcripts, and recordings never transcribed.
+  scanCleanup: (): Promise<({ success: true } & CleanupScan) | { success: false; error: string }> =>
+    invoke('scan-cleanup'),
+
+  // Asks the AI whether one note is worth keeping; `item` is its row when not.
+  judgeCleanupNote: (
+    id: string,
+  ): Promise<
+    { success: true; item?: CleanupNote } | { success: false; error: string; stop?: boolean }
+  > => invoke('judge-cleanup-note', id),
+
+  // Deletes one Clean up row after checking it still qualifies.
+  deleteCleanupItem: (
+    target:
+      | { kind: 'note'; id: string; generationId: string | null }
+      | { kind: 'recording'; path: string },
+  ): Promise<{ success: true } | { success: false; error: string }> =>
+    invoke('delete-cleanup-item', target),
 
   // Permanent removal of a saved note with no recording row: the note folder,
   // plus its local audio unless another note uses it. Drive sync follows.

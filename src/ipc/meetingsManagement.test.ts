@@ -87,14 +87,17 @@ describe('meetingsManagement.register', () => {
     };
   }
 
-  it('registers delete-meeting, export-recording-m4a, and merge-recordings channels', () => {
+  it('registers the meeting management channels', () => {
     assert.ok(registerFn, 'register should be importable');
     registerFn!(makeCtx());
     assert.deepEqual([...handlers.keys()].sort(), [
+      'delete-cleanup-item',
       'delete-meeting',
       'delete-note',
       'export-recording-m4a',
+      'judge-cleanup-note',
       'merge-recordings',
+      'scan-cleanup',
     ]);
   });
 
@@ -309,6 +312,222 @@ describe('meetingsManagement.register', () => {
   // Deleting the row of the recording still being written loses the
   // recording; its transcription then hits ENOENT (a reachable cause
   // consistent with LISTENER-AI-Q's breadcrumbs).
+  it('cleanup judges notes on request, caches the verdict, and deletes only rows that still qualify', async () => {
+    userData = makeTempDir('cleanup-notes');
+    try {
+      const recordings = path.join(userData, 'recordings');
+      const transcriptions = path.join(userData, 'transcriptions');
+      fs.mkdirSync(recordings, { recursive: true });
+      const writeNote = (id: string, transcript: string, audioFile?: string): string => {
+        const folder = path.join(transcriptions, id);
+        fs.mkdirSync(folder, { recursive: true });
+        fs.writeFileSync(path.join(folder, 'transcript.md'), transcript);
+        fs.writeFileSync(path.join(folder, 'summary.md'), 'summary');
+        fs.writeFileSync(
+          path.join(folder, 'meta.json'),
+          JSON.stringify({
+            title: id,
+            generationId: `gen-${id}`,
+            ...(audioFile ? { audioFile } : {}),
+          }),
+        );
+        return folder;
+      };
+      const tvAudio = path.join(recordings, 'TV_2026-10-01T00-00-00-000Z.webm');
+      const sharedAudio = path.join(recordings, 'Dup_2026-10-02T00-00-00-000Z.webm');
+      const busyAudio = path.join(recordings, 'Busy_2026-10-03T00-00-00-000Z.webm');
+      const stray = path.join(recordings, 'Stray_2026-10-04T00-00-00-000Z.webm');
+      for (const f of [tvAudio, sharedAudio, busyAudio, stray]) fs.writeFileSync(f, 'audio');
+      const tv = writeNote('2026-10-01T00-00-00.000Z_TV', 'TV noise', tvAudio);
+      const meeting = writeNote('2026-10-01T01-00-00.000Z_Meeting', 'We decided to ship');
+      const dupA = writeNote('2026-10-02T00-00-00.000Z_DupA', '', sharedAudio);
+      writeNote('2026-10-02T01-00-00.000Z_DupB', 'Real talk', sharedAudio);
+      const busy = writeNote('2026-10-03T00-00-00.000Z_Busy', '', busyAudio);
+
+      const judged: string[] = [];
+      const ctx = makeCtx();
+      ctx.isAudioInUse = (p) => p === busyAudio;
+      ctx.ensureGeminiService = () =>
+        ({
+          judgeRecordingWorth: async (material: string) => {
+            judged.push(material);
+            return material.includes('TV noise')
+              ? { keep: false, reason: 'Only TV' }
+              : { keep: true, reason: 'A meeting' };
+          },
+        }) as unknown as ReturnType<IpcContext['ensureGeminiService']>;
+      let syncs = 0;
+      ctx.maybeAutoSync = () => {
+        syncs++;
+      };
+      registerFn!(ctx);
+      type Scan = {
+        success: true;
+        items: Array<{ kind: string; id?: string; path?: string; busy?: boolean; reason?: string }>;
+        unjudged: Array<{ id: string }>;
+      };
+      const scan = async () => (await handlers.get('scan-cleanup')!({})) as Scan;
+
+      const first = await scan();
+      assert.deepEqual(
+        first.items.map((i) => i.id ?? i.path),
+        [stray, path.basename(busy), path.basename(dupA)],
+      );
+      assert.equal(first.items.find((i) => i.id === path.basename(busy))?.busy, true);
+      assert.deepEqual(first.unjudged.map((n) => n.id).sort(), [
+        '2026-10-01T00-00-00.000Z_TV',
+        '2026-10-01T01-00-00.000Z_Meeting',
+        '2026-10-02T01-00-00.000Z_DupB',
+      ]);
+
+      const judgeNote = handlers.get('judge-cleanup-note')!;
+      const tvResult = (await judgeNote({}, path.basename(tv))) as {
+        success: true;
+        item?: { reason?: string };
+      };
+      assert.equal(tvResult.item?.reason, 'Only TV');
+      const meetingResult = (await judgeNote({}, path.basename(meeting))) as { item?: unknown };
+      assert.equal(meetingResult.item, undefined);
+      // Cached: asking again makes no call.
+      await judgeNote({}, path.basename(tv));
+      assert.equal(judged.length, 2);
+      assert.deepEqual(((await judgeNote({}, '../x')) as { success: boolean }).success, false);
+
+      const second = await scan();
+      assert.ok(second.items.some((i) => i.id === path.basename(tv)));
+      assert.equal(second.unjudged.length, 1);
+
+      const remove = handlers.get('delete-cleanup-item')!;
+      const del = async (target: unknown) =>
+        (await remove({}, target)) as { success: boolean; error?: string };
+
+      // A stale generation, a worthwhile note, and a busy one are kept.
+      assert.match(
+        (await del({ kind: 'note', id: path.basename(tv), generationId: 'old' })).error ?? '',
+        /changed/,
+      );
+      assert.equal(
+        (
+          await del({
+            kind: 'note',
+            id: path.basename(meeting),
+            generationId: `gen-${path.basename(meeting)}`,
+          })
+        ).success,
+        false,
+      );
+      assert.match(
+        (
+          await del({
+            kind: 'note',
+            id: path.basename(busy),
+            generationId: `gen-${path.basename(busy)}`,
+          })
+        ).error ?? '',
+        /in use/,
+      );
+      assert.equal(syncs, 0);
+
+      // A "Download audio" restore of the note still running keeps it.
+      const { backgroundOperations } =
+        require('./backgroundOperations') as typeof import('./backgroundOperations');
+      let finishRestore = () => {};
+      const restore = backgroundOperations.run(
+        'local-audio-restore',
+        tv,
+        () => new Promise<void>((resolve) => (finishRestore = resolve)),
+      );
+      assert.match(
+        (
+          await del({
+            kind: 'note',
+            id: path.basename(tv),
+            generationId: `gen-${path.basename(tv)}`,
+          })
+        ).error ?? '',
+        /in use/,
+      );
+      finishRestore();
+      await restore;
+
+      // The judged note goes with its audio.
+      assert.equal(
+        (
+          await del({
+            kind: 'note',
+            id: path.basename(tv),
+            generationId: `gen-${path.basename(tv)}`,
+          })
+        ).success,
+        true,
+      );
+      assert.equal(fs.existsSync(tv), false);
+      assert.equal(fs.existsSync(tvAudio), false);
+      // A note whose audio another note still uses leaves the audio.
+      assert.equal(
+        (
+          await del({
+            kind: 'note',
+            id: path.basename(dupA),
+            generationId: `gen-${path.basename(dupA)}`,
+          })
+        ).success,
+        true,
+      );
+      assert.equal(fs.existsSync(dupA), false);
+      assert.equal(fs.existsSync(sharedAudio), true);
+      // A stray recording, but not one outside recordings/.
+      const outside = path.join(userData, 'elsewhere.webm');
+      fs.writeFileSync(outside, 'x');
+      assert.equal((await del({ kind: 'recording', path: outside })).success, false);
+      // A recording a note points at (no sidecar needed) or a long one never
+      // transcribed is kept.
+      assert.match((await del({ kind: 'recording', path: sharedAudio })).error ?? '', /has a note/);
+      const long = path.join(recordings, 'Long_2026-10-05T00-00-00-000Z.webm');
+      fs.writeFileSync(long, Buffer.alloc(8000 * 120, 1));
+      assert.match(
+        (await del({ kind: 'recording', path: long })).error ?? '',
+        /transcribe it first/,
+      );
+      assert.equal(fs.existsSync(long), true);
+      assert.equal((await del({ kind: 'recording', path: stray })).success, true);
+      assert.equal(fs.existsSync(stray), false);
+      assert.equal(fs.existsSync(meeting), true);
+      assert.equal(syncs, 3);
+      assert.equal((await del('nonsense')).success, false);
+    } finally {
+      rmDir(userData);
+      userData = '/tmp/listener-ai-test';
+    }
+  });
+
+  it('describes judge failures in plain words and stops on ones every note would hit', () => {
+    const mod = require('./meetingsManagement') as typeof import('./meetingsManagement');
+    const invalidKey = new Error(
+      '{"error":{"code":400,"message":"API key not valid. Please pass a valid API key.","status":"INVALID_ARGUMENT","details":[{"reason":"API_KEY_INVALID"}]}}',
+    );
+    assert.deepEqual(mod.describeJudgeFailure(invalidKey, 'gemini'), {
+      message: 'Gemini rejected the API key. Check it in Settings > AI connection.',
+      stop: true,
+      expected: true,
+    });
+    const quota = mod.describeJudgeFailure(new Error('429 RESOURCE_EXHAUSTED'), 'gemini');
+    assert.equal(quota.stop, true);
+    const offline = Object.assign(new Error('fetch failed'), {
+      cause: Object.assign(new Error('getaddrinfo ENOTFOUND'), { code: 'ENOTFOUND' }),
+    });
+    assert.equal(mod.describeJudgeFailure(offline, 'gemini').stop, true);
+    const odd = mod.describeJudgeFailure(
+      new Error('Recording check returned malformed JSON\nmore'),
+      'gemini',
+    );
+    assert.deepEqual(odd, {
+      message: 'Recording check returned malformed JSON',
+      stop: false,
+      expected: false,
+    });
+  });
+
   it('deletes a saved note, keeping audio another note or a running job still uses', async () => {
     userData = makeTempDir('delete-note');
     try {

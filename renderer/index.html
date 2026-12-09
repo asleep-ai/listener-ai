@@ -256,9 +256,12 @@
     <div class="recordings-section">
       <div class="recordings-header">
         <h2 id="recordingsHeading">Recent Recordings</h2>
-        <button id="openFolderButton" class="folder-button" title="Open recordings folder">
-          📁
-        </button>
+        <div class="recordings-header-actions">
+          <button id="cleanupRecordingsButton" class="cleanup-button" type="button">Clean up…</button>
+          <button id="openFolderButton" class="folder-button" title="Open recordings folder">
+            📁
+          </button>
+        </div>
       </div>
       <p id="driveSyncStatus" class="drive-sync-status" hidden></p>
       <div class="search-row">
@@ -778,6 +781,26 @@
       <div class="modal-buttons">
         <button id="deleteRecordingCancel" class="cancel-button">Cancel</button>
         <button id="deleteRecordingConfirm" class="save-button">Delete</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Clean up short or empty recordings -->
+  <dialog id="cleanupModal" class="modal" aria-labelledby="cleanupHeading" aria-describedby="cleanupHint">
+    <div class="modal-content merge-modal-content">
+      <div class="modal-header">
+        <h2 id="cleanupHeading">Clean up recordings</h2>
+        <button type="button" class="close" id="cleanupClose" aria-label="Close">&times;</button>
+      </div>
+      <p id="cleanupHint" class="merge-hint">Notes in which the AI found nothing worth keeping, notes whose transcript came back empty, and recordings not transcribed yet, with what was said in each. Checking sends each transcript (sampled when long) and its summary to your AI provider; the results stay on this device. Delete removes that note and its audio right away, and the deletion syncs to Google Drive when sync is on.</p>
+      <div class="cleanup-actions-row">
+        <button id="cleanupCheckAll" class="cleanup-button" type="button" hidden>Check notes with AI</button>
+        <button id="cleanupTranscribeAll" class="cleanup-button" type="button" hidden>Transcribe not yet transcribed</button>
+      </div>
+      <ul id="cleanupList" class="merge-list cleanup-list" aria-labelledby="cleanupHeading"></ul>
+      <p id="cleanupStatus" class="merge-status" role="status"></p>
+      <div class="modal-buttons">
+        <button id="cleanupDone" class="save-button" type="button">Done</button>
       </div>
     </div>
   </dialog>

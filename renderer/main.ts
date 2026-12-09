@@ -18,6 +18,7 @@ import { setupMicSelector } from './ui/mic-selector';
 import { setupNotifications } from './ui/notifications';
 import { setupPermissionStatus } from './ui/permission-status';
 import { loadRecordings, setupRecordingsList } from './ui/recordings-list';
+import { setupSessionCleanup } from './ui/session-cleanup';
 import { setupReleaseNotes } from './ui/release-notes';
 import { setupSearch } from './ui/search';
 import { setupTranscriptionJobs } from './ui/transcription-jobs';
@@ -105,6 +106,7 @@ window.addEventListener('DOMContentLoaded', async () => {
     setupMicSelector();
     setupPermissionStatus();
     setupRecordingsList();
+    setupSessionCleanup();
     setupDriveStatusLine();
     setupSearch();
     setupConfigModal();
