@@ -500,6 +500,33 @@ describe('meetingsManagement.register', () => {
     }
   });
 
+  it('describes judge failures in plain words and stops on ones every note would hit', () => {
+    const mod = require('./meetingsManagement') as typeof import('./meetingsManagement');
+    const invalidKey = new Error(
+      '{"error":{"code":400,"message":"API key not valid. Please pass a valid API key.","status":"INVALID_ARGUMENT","details":[{"reason":"API_KEY_INVALID"}]}}',
+    );
+    assert.deepEqual(mod.describeJudgeFailure(invalidKey, 'gemini'), {
+      message: 'Gemini rejected the API key. Check it in Settings > AI connection.',
+      stop: true,
+      expected: true,
+    });
+    const quota = mod.describeJudgeFailure(new Error('429 RESOURCE_EXHAUSTED'), 'gemini');
+    assert.equal(quota.stop, true);
+    const offline = Object.assign(new Error('fetch failed'), {
+      cause: Object.assign(new Error('getaddrinfo ENOTFOUND'), { code: 'ENOTFOUND' }),
+    });
+    assert.equal(mod.describeJudgeFailure(offline, 'gemini').stop, true);
+    const odd = mod.describeJudgeFailure(
+      new Error('Recording check returned malformed JSON\nmore'),
+      'gemini',
+    );
+    assert.deepEqual(odd, {
+      message: 'Recording check returned malformed JSON',
+      stop: false,
+      expected: false,
+    });
+  });
+
   it('refuses to delete the recording that is still being written', async () => {
     userData = makeTempDir('delete-active');
     try {

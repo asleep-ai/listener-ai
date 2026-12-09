@@ -336,23 +336,31 @@ async function openCleanupDialog(): Promise<void> {
   // Asks the judge about each note, CHECK_CONCURRENCY at a time. Closing the
   // dialog stops new checks from starting; ones in flight still finish and
   // are cached in main.
-  const runChecks = async (ids: string[]): Promise<{ found: number; failures: string[] }> => {
+  // `stopped` is a failure every remaining note would hit too (bad key,
+  // plan, quota, offline): the run ends at once with that one message.
+  const runChecks = async (
+    ids: string[],
+  ): Promise<{ found: number; checked: number; failures: string[]; stopped?: string }> => {
     const queue = [...ids];
     let found = 0;
     let checked = 0;
     let consecutiveFailures = 0;
+    let stopped: string | undefined;
     const failures: string[] = [];
     const worker = async (): Promise<void> => {
       for (;;) {
-        if (closed || consecutiveFailures >= CHECK_FAILURE_LIMIT) return;
+        if (closed || stopped || consecutiveFailures >= CHECK_FAILURE_LIMIT) return;
         const id = queue.shift();
         if (id === undefined) return;
         try {
           const result = await window.electronAPI.judgeCleanupNote(id);
           if (result.success) {
             consecutiveFailures = 0;
+            checked++;
             if (result.item) found++;
             applyJudged(id, result.item);
+          } else if (result.stop) {
+            stopped ??= result.error;
           } else {
             consecutiveFailures++;
             failures.push(result.error);
@@ -361,14 +369,30 @@ async function openCleanupDialog(): Promise<void> {
           consecutiveFailures++;
           failures.push(err instanceof Error ? err.message : String(err));
         }
-        checked++;
-        if (!closed) {
+        if (!closed && !stopped) {
           setStatus(`Checked ${checked} of ${ids.length}… ${found} with nothing worth keeping.`);
         }
       }
     };
     await Promise.all(Array.from({ length: Math.min(CHECK_CONCURRENCY, ids.length) }, worker));
-    return { found, failures };
+    return { found, checked, failures, ...(stopped !== undefined ? { stopped } : {}) };
+  };
+
+  const describeChecks = (
+    total: number,
+    run: { found: number; checked: number; failures: string[]; stopped?: string },
+  ): string => {
+    if (run.stopped) {
+      return run.checked > 0
+        ? `Stopped after ${run.checked} of ${total}: ${run.stopped}`
+        : `Could not check notes: ${run.stopped}`;
+    }
+    return (
+      `Checked ${run.checked} of ${total}: ${run.found} with nothing worth keeping.` +
+      (run.failures.length > 0
+        ? ` ${run.failures.length} could not be checked: ${run.failures[0]}`
+        : '')
+    );
   };
 
   const onCheckAll = async (): Promise<void> => {
@@ -378,14 +402,10 @@ async function openCleanupDialog(): Promise<void> {
     checking = true;
     updateActions();
     const ids = unjudged.map((n) => n.id);
-    const { found, failures } = await runChecks(ids);
+    const run = await runChecks(ids);
     checking = false;
     if (!closed) updateActions();
-    report(
-      `Checked ${ids.length - unjudged.length} of ${ids.length}: ${found} with nothing worth keeping.` +
-        (failures.length > 0 ? ` ${failures.length} could not be checked: ${failures[0]}` : ''),
-      failures.length > 0,
-    );
+    report(describeChecks(ids.length, run), run.stopped !== undefined || run.failures.length > 0);
   };
 
   // Transcribes the listed recordings that have no transcript yet, one at a
@@ -419,7 +439,7 @@ async function openCleanupDialog(): Promise<void> {
             setStatus(`Checking transcript ${index + 1} of ${queue.length} with AI…`);
             const checked = await runChecks([result.folderName]);
             found += checked.found;
-            failures.push(...checked.failures);
+            failures.push(...checked.failures, ...(checked.stopped ? [checked.stopped] : []));
           }
         } else if (!result.cancelled) {
           failures.push(result.error || 'Unknown error');

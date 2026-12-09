@@ -5,6 +5,13 @@ import * as path from 'path';
 import { promisify } from 'util';
 import { app, dialog, ipcMain } from 'electron';
 import { extensionForMimeType } from '../audioFormats';
+import type { AiProvider } from '../aiProvider';
+import {
+  isNetworkUnreachableError,
+  isProviderBillingError,
+  isProviderOverloadedError,
+} from '../errorClassification';
+import { annotateTranscriptionError } from '../geminiService';
 import { withMeetingLock } from '../meetingLock';
 import {
   META_JSON,
@@ -119,11 +126,17 @@ export function register(ctx: IpcContext): void {
         item: state.listed ? toCleanupNote(note, state, opts) : undefined,
       };
     } catch (error) {
-      reportError(error, { operation: 'meeting.cleanup-judge', severity: 'warning' });
-      return {
-        success: false as const,
-        error: error instanceof Error ? error.message : String(error),
-      };
+      let provider: AiProvider = 'gemini';
+      try {
+        provider = ctx.configService.getAiProvider();
+      } catch {
+        // Keep the Gemini wording.
+      }
+      const failure = describeJudgeFailure(error, provider);
+      if (!failure.expected) {
+        reportError(error, { operation: 'meeting.cleanup-judge', severity: 'warning' });
+      }
+      return { success: false as const, error: failure.message, stop: failure.stop };
     }
   });
 
@@ -634,6 +647,53 @@ function isRestoring(folderPath: string, audio: string | undefined): boolean {
       (op) =>
         op.kind === 'local-audio-restore' && op.status === 'running' && targets.has(op.target),
     );
+}
+
+// A judge call that failed, in words for the Clean up dialog. `stop` marks
+// failures every other note would hit too (credentials, plan, quota, offline),
+// so the dialog stops at once instead of repeating them.
+export function describeJudgeFailure(
+  error: unknown,
+  provider: AiProvider,
+): { message: string; stop: boolean; expected: boolean } {
+  const annotated = annotateTranscriptionError(error, provider);
+  const raw = annotated.rawMessage;
+  if (annotated.errorType === 'chatgpt') {
+    return { message: annotated.userMessage, stop: true, expected: true };
+  }
+  if (/api[ _]key|API_KEY_INVALID|\b401\b|PERMISSION_DENIED/i.test(raw)) {
+    return {
+      message:
+        provider === 'chatgpt'
+          ? annotated.userMessage
+          : 'Gemini rejected the API key. Check it in Settings > AI connection.',
+      stop: true,
+      expected: true,
+    };
+  }
+  if (isProviderBillingError(error) || /quota|RESOURCE_EXHAUSTED|\b429\b/i.test(raw)) {
+    return {
+      message: 'The AI provider refused for quota or billing. Try again later.',
+      stop: true,
+      expected: true,
+    };
+  }
+  if (isNetworkUnreachableError(error)) {
+    return {
+      message: 'Could not reach the AI provider. Check your network connection.',
+      stop: true,
+      expected: true,
+    };
+  }
+  if (isProviderOverloadedError(error)) {
+    return {
+      message: 'The AI provider is busy. Try again in a moment.',
+      stop: true,
+      expected: true,
+    };
+  }
+  const firstLine = raw.split('\n')[0].slice(0, 200);
+  return { message: firstLine || 'The check failed.', stop: false, expected: false };
 }
 
 /** Another note whose `meta.audioFile` is this recording, by folder name. */

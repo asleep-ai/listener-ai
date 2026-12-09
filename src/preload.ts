@@ -441,8 +441,9 @@ const api = {
   // Asks the AI whether one note is worth keeping; `item` is its row when not.
   judgeCleanupNote: (
     id: string,
-  ): Promise<{ success: true; item?: CleanupNote } | { success: false; error: string }> =>
-    invoke('judge-cleanup-note', id),
+  ): Promise<
+    { success: true; item?: CleanupNote } | { success: false; error: string; stop?: boolean }
+  > => invoke('judge-cleanup-note', id),
 
   // Deletes one Clean up row after checking it still qualifies.
   deleteCleanupItem: (
