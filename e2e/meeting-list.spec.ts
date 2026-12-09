@@ -15,7 +15,7 @@ const meetingApp = new ReusableApp('meeting-list', {
 });
 test.afterAll(async () => meetingApp.close());
 
-test('note-only meetings open by keyboard and refresh without audio actions', async () => {
+test('note-only meetings open by keyboard, refresh, and offer only note actions', async () => {
   const dataDir = meetingApp.seed({ aiProvider: 'gemini', geminiApiKey: 'synthetic-unused-key' });
   const { saveTranscription } =
     require('../dist/outputService.js') as typeof import('../src/outputService');
@@ -77,7 +77,10 @@ test('note-only meetings open by keyboard and refresh without audio actions', as
     await expect(page.locator('.recording-item')).toHaveCount(2);
     const row = page.locator('[data-note-path]').filter({ hasText: 'Remote' });
     await expect(row).toContainText('Audio not on this device');
-    await expect(row.locator('.transcribe-btn, .more-actions-btn, [data-filepath]')).toHaveCount(0);
+    await expect(row.locator('.transcribe-btn, [data-filepath]')).toHaveCount(0);
+    // The "More actions" menu is there, with only what applies to a note.
+    await expect(row.locator('.more-actions-btn')).toHaveCount(1);
+    await expect(row.locator('.recording-menu-item')).toHaveText(['Show in Finder', 'Delete…']);
     await row.focus();
     await row.dispatchEvent('keydown', { key: 'Enter', isComposing: true });
     // A completed IPC round trip settles any incorrectly triggered open.
@@ -170,6 +173,22 @@ test('note-only meetings open by keyboard and refresh without audio actions', as
     });
     await expect(page.locator('#searchInput')).toHaveValue('Remote');
     await expect(page.locator('.search-result-item')).toHaveCount(2);
+
+    // Delete… from the menu removes the note after confirmation.
+    await page.locator('#searchInput').fill('');
+    await expect(page.locator('.recording-item')).toHaveCount(4);
+    const remoteRow = page.locator(`[data-note-path="${remote}"]`);
+    await remoteRow.locator('.more-actions-btn').click();
+    await remoteRow.getByRole('menuitem', { name: 'Delete…' }).click();
+    const confirm = page.locator('#deleteRecordingModal');
+    await expect(confirm).toHaveJSProperty('open', true);
+    await expect(page.locator('#deleteRecordingTarget')).toHaveText('Remote');
+    await expect(page.locator('#deleteRecordingBody')).toContainText('unless another note uses it');
+    await page.locator('#deleteRecordingConfirm').click();
+    await expect(confirm).toHaveJSProperty('open', false);
+    await expect(page.locator('.recording-item')).toHaveCount(3);
+    expect(existsSync(remote)).toBe(false);
+    expect(existsSync(linked)).toBe(true);
     expect(await visibleWindows(app)).toEqual([]);
   } finally {
     await meetingApp.finish();

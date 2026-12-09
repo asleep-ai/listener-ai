@@ -91,7 +91,17 @@ describe('computeCost', () => {
   });
 
   it('prices the Soniox models at their published hourly rates', () => {
-    // $0.12/hr realtime, $0.10/hr async.
+    // $0.12/hr realtime, $0.10/hr async, for the current and earlier ids.
+    for (const [rt, batch] of [
+      ['stt-rt-v6', 'stt-async-v6'],
+      ['stt-rt-v5', 'stt-async-v5'],
+    ]) {
+      assert.equal(roundCents(computeCost(rt, 'realtime', { audioSeconds: 3600 }).usd), 0.12);
+      assert.equal(
+        roundCents(computeCost(batch, 'transcription', { audioSeconds: 3600 }).usd),
+        0.1,
+      );
+    }
     assert.equal(
       roundCents(computeCost('stt-rt-v5', 'realtime', { audioSeconds: 3600 }).usd),
       0.12,

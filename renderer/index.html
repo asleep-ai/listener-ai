@@ -344,7 +344,7 @@
                   <button type="button" id="resetGeminiModel" class="reset-prompt-button">Reset to Default</button>
                 </div>
                 <select id="geminiModelSelect"></select>
-                <input type="text" id="geminiModel" placeholder="gemini-3.5-flash" aria-label="Custom Gemini summary model" hidden>
+                <input type="text" id="geminiModel" placeholder="gemini-3.6-flash" aria-label="Custom Gemini summary model" hidden>
               </div>
               <div class="form-group">
                 <div class="prompt-label-row">
@@ -442,7 +442,7 @@
                   <option value="auto">Follow summary provider (Gemini only)</option>
                   <option value="gemini">Gemini</option>
                   <option value="openai">OpenAI API (billed to your API key)</option>
-                  <option value="soniox">Soniox (stt-async-v5)</option>
+                  <option value="soniox">Soniox (stt-async-v6)</option>
                 </select>
                 <small id="transcriptionProviderHelp">Turns finished recordings into transcripts. Summaries always use the summary provider. ChatGPT sign-in cannot transcribe audio, so with the ChatGPT plan choose Gemini, OpenAI API, or Soniox here.</small>
                 <div id="transcriptionProviderNotice" class="config-notice" role="status" aria-live="polite" hidden></div>
@@ -456,7 +456,7 @@
                   <option value="auto">Auto (OpenAI key, Gemini Live, then fallback)</option>
                   <option value="openai">OpenAI Realtime</option>
                   <option value="gemini">Gemini Live</option>
-                  <option value="soniox">Soniox (stt-rt-v5)</option>
+                  <option value="soniox">Soniox (stt-rt-v6)</option>
                   <option value="chunked">12s fallback</option>
                 </select>
                 <small id="liveSttProviderHelp">Used only while recording. Auto tries an OpenAI key first, then Gemini Live, then 12-second chunks.</small>
@@ -776,7 +776,7 @@
       <p>
         <span id="deleteRecordingTarget" class="recording-title-emphasis"></span>
       </p>
-      <p>This permanently removes the audio file, transcript, and notes. If Google Drive sync is on, the deletion will also be propagated to your other devices.</p>
+      <p id="deleteRecordingBody">This permanently removes the audio file, transcript, and notes. If Google Drive sync is on, the deletion will also be propagated to your other devices.</p>
       <p id="deleteRecordingStatus" class="merge-status"></p>
       <div class="modal-buttons">
         <button id="deleteRecordingCancel" class="cancel-button">Cancel</button>

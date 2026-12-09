@@ -231,7 +231,7 @@ export interface SonioxTranscriptResponse {
 export interface TranscribeSonioxAudioParams {
   apiKey: string;
   audioFilePath: string;
-  /** Defaults to `stt-async-v5`. */
+  /** Defaults to `stt-async-v6`. */
   model?: string;
   /** Defaults to `['ko', 'en']`. */
   languageHints?: string[];

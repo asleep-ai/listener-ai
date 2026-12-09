@@ -630,7 +630,7 @@ describe('LiveSessionService', () => {
     assert.equal(realtimeClientRequests, 0);
     assert.equal(session.provider, 'soniox');
     assert.equal(usage.length, 1);
-    assert.equal(usage[0].modelId, 'stt-rt-v5');
+    assert.equal(usage[0].modelId, 'stt-rt-v6');
     assert.equal(usage[0].kind, 'realtime');
     assert.equal(usage[0].usage.audioSeconds, 30);
   });

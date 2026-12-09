@@ -51,6 +51,9 @@ export interface ModelPricing {
 export const MODEL_PRICING: Record<string, ModelPricing> = {
   // Gemini transcription: @google/genai SDK direct call. Audio-token rates can
   // override text rates when kind is 'transcription'.
+  // Standard rates; Google lists an introductory $0.75/$3.75 for 3.6 Flash
+  // through 2026-12-31. 3.5 Flash stays for older usage rows and overrides.
+  'gemini-3.6-flash': { input: 1.5, output: 7.5 },
   'gemini-3.5-flash': { input: 1.5, output: 9.0 },
   'gemini-2.5-flash': { input: 0.3, audioInput: 1.0, output: 2.5 },
   // OpenAI STT (raw fetch to /v1/audio/transcriptions). Billed per audio
@@ -68,6 +71,9 @@ export const MODEL_PRICING: Record<string, ModelPricing> = {
   'gemini-3.1-flash-live-preview': { audioPerMinute: 0.005 },
   'gemini-3.5-live-translate-preview': { audioPerMinute: 0.0368 },
   // Soniox bills by audio duration: $0.12/hr realtime, $0.10/hr async.
+  // v5 stays for usage rows recorded before the v6 switch.
+  'stt-rt-v6': { audioPerMinute: 0.12 / 60 },
+  'stt-async-v6': { audioPerMinute: 0.1 / 60 },
   'stt-rt-v5': { audioPerMinute: 0.12 / 60 },
   'stt-async-v5': { audioPerMinute: 0.1 / 60 },
 };

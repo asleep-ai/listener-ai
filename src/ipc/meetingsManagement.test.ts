@@ -93,6 +93,7 @@ describe('meetingsManagement.register', () => {
     assert.deepEqual([...handlers.keys()].sort(), [
       'delete-cleanup-item',
       'delete-meeting',
+      'delete-note',
       'export-recording-m4a',
       'judge-cleanup-note',
       'merge-recordings',
@@ -525,6 +526,86 @@ describe('meetingsManagement.register', () => {
       stop: false,
       expected: false,
     });
+  });
+
+  it('deletes a saved note, keeping audio another note or a running job still uses', async () => {
+    userData = makeTempDir('delete-note');
+    try {
+      const recordings = path.join(userData, 'recordings');
+      const transcriptions = path.join(userData, 'transcriptions');
+      fs.mkdirSync(recordings, { recursive: true });
+      const writeNote = (id: string, audioFile?: string): string => {
+        const folder = path.join(transcriptions, id);
+        fs.mkdirSync(folder, { recursive: true });
+        fs.writeFileSync(path.join(folder, 'transcript.md'), 'text');
+        fs.writeFileSync(
+          path.join(folder, 'meta.json'),
+          JSON.stringify({ schemaVersion: 2, title: id, ...(audioFile ? { audioFile } : {}) }),
+        );
+        return folder;
+      };
+      const own = path.join(recordings, 'Own_2026-10-01T00-00-00-000Z.webm');
+      const shared = path.join(recordings, 'Dup_2026-10-02T00-00-00-000Z.webm');
+      const busy = path.join(recordings, 'Busy_2026-10-03T00-00-00-000Z.webm');
+      for (const f of [own, shared, busy]) fs.writeFileSync(f, 'audio');
+      const ownNote = writeNote('2026-10-01T00-00-00.000Z_Own', own);
+      const dupA = writeNote('2026-10-02T00-00-00.000Z_DupA', shared);
+      const dupB = writeNote('2026-10-02T01-00-00.000Z_DupB', shared);
+      const busyNote = writeNote('2026-10-03T00-00-00.000Z_Busy', busy);
+      const cloudNote = writeNote(
+        '2026-10-04T00-00-00.000Z_Cloud',
+        path.join(recordings, 'Cloud_2026-10-04T00-00-00-000Z.webm'),
+      );
+      const ctx = makeCtx();
+      ctx.isAudioInUse = (p) => p === busy;
+      let syncs = 0;
+      ctx.maybeAutoSync = () => {
+        syncs++;
+      };
+      registerFn!(ctx);
+      const remove = async (target: unknown) =>
+        (await handlers.get('delete-note')!({}, target)) as { success: boolean; error?: string };
+
+      assert.equal((await remove(ownNote)).success, true);
+      assert.equal(fs.existsSync(ownNote), false);
+      assert.equal(fs.existsSync(own), false);
+
+      assert.equal((await remove(dupA)).success, true);
+      assert.equal(fs.existsSync(dupA), false);
+      assert.equal(fs.existsSync(shared), true, 'DupB still uses the audio');
+      assert.equal(fs.existsSync(dupB), true);
+
+      assert.match((await remove(busyNote)).error ?? '', /in use/);
+      assert.equal(fs.existsSync(busyNote), true);
+      assert.equal(fs.existsSync(busy), true);
+
+      // A "Download audio" restore of the note still running keeps it.
+      const { backgroundOperations } =
+        require('./backgroundOperations') as typeof import('./backgroundOperations');
+      let finishRestore = () => {};
+      const restore = backgroundOperations.run(
+        'local-audio-restore',
+        cloudNote,
+        () => new Promise<void>((resolve) => (finishRestore = resolve)),
+      );
+      assert.match((await remove(cloudNote)).error ?? '', /in use/);
+      finishRestore();
+      await restore;
+
+      // Audio only in Drive: the note goes, nothing else to remove.
+      assert.equal((await remove(cloudNote)).success, true);
+      assert.equal(fs.existsSync(cloudNote), false);
+
+      // Only a note folder itself.
+      for (const bad of [transcriptions, recordings, path.join(dupB, 'transcript.md'), '', 7]) {
+        assert.equal((await remove(bad)).success, false, String(bad));
+      }
+      assert.match((await remove(ownNote)).error ?? '', /no longer exists/);
+      assert.equal(syncs, 3);
+    } finally {
+      rmDir(userData);
+      userData = '/tmp/listener-ai-test';
+    }
   });
 
   it('refuses to delete the recording that is still being written', async () => {

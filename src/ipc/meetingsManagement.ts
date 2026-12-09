@@ -160,6 +160,28 @@ export function register(ctx: IpcContext): void {
     }
   });
 
+  // Permanently removes a saved note listed without a recording row (its
+  // audio is only in Drive, gone, or shared with another note). The note
+  // folder always goes; its local audio and sidecar go too unless another
+  // note still uses that audio. Drive sync then tombstones the folder.
+  ipcMain.handle('delete-note', async (_, folderPath: unknown) => {
+    try {
+      const result = await deleteNote(ctx, folderPath);
+      if (result.success) {
+        notifyRecordingsChanged(ctx);
+        ctx.maybeAutoSync();
+      }
+      return result;
+    } catch (error) {
+      console.error('delete-note failed:', error);
+      reportError(error, { operation: 'meeting.delete', severity: 'warning' });
+      return {
+        success: false as const,
+        error: error instanceof Error ? error.message : String(error),
+      };
+    }
+  });
+
   ipcMain.handle('export-recording-m4a', async (_, srcPath: string) => {
     try {
       if (!srcPath || typeof srcPath !== 'string') {
@@ -522,7 +544,7 @@ function notifyRecordingsChanged(ctx: IpcContext): void {
 // The recording still being written, or one something else reads: a header
 // remux, a running transcription or merge job (including merge sources), or
 // an audio read lease (M4A export, CLI transcription).
-function isBusyRecording(ctx: IpcContext, audioFilePath: string): boolean {
+function isAudioBusy(ctx: IpcContext, audioFilePath: string): boolean {
   const resolved = path.resolve(audioFilePath);
   const activePath = ctx.getActiveRecordingPath();
   if (activePath && pathKeys(activePath).some((key) => pathKeys(resolved).includes(key))) {
@@ -548,13 +570,11 @@ function cleanupScanOptions(ctx: IpcContext) {
     recordingsDir: path.join(userData, 'recordings'),
     verdicts: verdictStore,
     readSidecar: (audioPath: string) => metadataService.getMetadata(audioPath),
-    isBusyAudio: (audioPath: string) => isBusyRecording(ctx, audioPath),
+    isBusyAudio: (audioPath: string) => isAudioBusy(ctx, audioPath),
   };
 }
 
-type CleanupDeleteResult = { success: true } | { success: false; error: string };
-
-async function deleteCleanupItem(ctx: IpcContext, target: unknown): Promise<CleanupDeleteResult> {
+async function deleteCleanupItem(ctx: IpcContext, target: unknown): Promise<DeleteResult> {
   const t = (target ?? {}) as {
     kind?: unknown;
     id?: unknown;
@@ -586,52 +606,107 @@ async function deleteCleanupItem(ctx: IpcContext, target: unknown): Promise<Clea
   if (!ctx.isContainedTranscriptionPath(folderPath))
     return { success: false, error: 'Invalid note' };
 
-  // After any export or cutoff change of this note already queued, and
-  // checked again under the meeting lock so a Drive download or CLI write
-  // cannot change the note between the check and the delete.
-  const result = await withNoteOperation(folderPath, () =>
-    withMeetingLock(folderPath, (): CleanupDeleteResult & { audio?: string } => {
-      const note = readNoteSnapshot(opts.transcriptionsDir, id);
-      if (!note) return { success: false, error: 'This note no longer exists.' };
-      if (note.generationId !== expectedGeneration) {
-        return { success: false, error: 'Kept: this note changed since the list was shown.' };
-      }
-      if (!noteCleanupState(note, opts.verdicts).listed) {
-        return { success: false, error: 'Kept: it is no longer marked as empty or meaningless.' };
-      }
-      const audio = localAudioOf(note, opts.recordingsDir);
-      if ((audio && isBusyRecording(ctx, audio)) || isRestoring(folderPath, audio)) {
+  const result = await removeNote(ctx, folderPath, () => {
+    const note = readNoteSnapshot(opts.transcriptionsDir, id);
+    if (!note) return { success: false, error: 'This note no longer exists.' };
+    if (note.generationId !== expectedGeneration) {
+      return { success: false, error: 'Kept: this note changed since the list was shown.' };
+    }
+    if (!noteCleanupState(note, opts.verdicts).listed) {
+      return { success: false, error: 'Kept: it is no longer marked as empty or meaningless.' };
+    }
+    return undefined;
+  });
+  if (result.success) await opts.verdicts.delete(id).catch(() => undefined);
+  return result;
+}
+
+/** A note's `meta.audioFile` when it is the app's recording (a direct child of recordings/). */
+function noteRecording(folderPath: string, recordingsDir: string): string | undefined {
+  try {
+    const meta = JSON.parse(fs.readFileSync(path.join(folderPath, META_JSON), 'utf-8')) as {
+      audioFile?: unknown;
+    };
+    const audioFile = typeof meta.audioFile === 'string' ? meta.audioFile : undefined;
+    return localAudioOf({ audioFile }, recordingsDir);
+  } catch {
+    return undefined;
+  }
+}
+
+type DeleteResult = { success: true } | { success: false; error: string };
+
+// Removes a note folder, then its local audio and sidecar unless another note
+// still uses that audio. Runs after any export or cutoff change of this note
+// already queued, and under the meeting lock, so a regenerate swap, Drive
+// download or CLI write cannot land between `check` and the delete.
+async function removeNote(
+  ctx: IpcContext,
+  folderPath: string,
+  check: () => DeleteResult | undefined,
+): Promise<DeleteResult> {
+  const userData = app.getPath('userData');
+  const transcriptionsDir = getTranscriptionsDir(userData);
+  const recordingsDir = path.join(userData, 'recordings');
+  const removed = await withNoteOperation(folderPath, () =>
+    withMeetingLock(folderPath, (): DeleteResult & { audio?: string } => {
+      const refused = check();
+      if (refused) return refused;
+      const audio = noteRecording(folderPath, recordingsDir);
+      if ((audio && isAudioBusy(ctx, audio)) || isRestoring(folderPath, audio)) {
         return { success: false, error: 'This recording is in use. Try again when it finishes.' };
       }
       fs.rmSync(folderPath, { recursive: true, force: true });
       return { success: true, ...(audio ? { audio } : {}) };
     }),
   );
-  if (!result.success) return result;
-  await opts.verdicts.delete(id).catch(() => undefined);
+  if (!removed.success || !removed.audio) return removed.success ? { success: true } : removed;
 
-  // The audio goes with the note unless another note (a duplicate left by an
-  // older regenerate, say) still uses it; its sidecar then follows that note.
-  const audio = result.audio;
-  if (audio) {
-    const other = otherNoteUsingAudio(opts, id, audio);
-    if (other) {
-      const sidecar = await metadataService.getMetadata(audio).catch(() => null);
-      if (sidecar?.transcriptionPath && path.resolve(sidecar.transcriptionPath) === folderPath) {
-        await metadataService
-          .saveMetadata(audio, { transcriptionPath: path.join(opts.transcriptionsDir, other) })
-          .catch(() => undefined);
-      }
-    } else {
-      try {
-        fs.rmSync(audio, { force: true });
-      } catch (err) {
-        console.error('Failed to remove audio file:', err);
-      }
-      await metadataService.deleteMetadata(audio);
+  // Duplicates left by older regenerates share one recording: it stays with
+  // the note that still uses it, and its sidecar follows that note.
+  const audio = removed.audio;
+  const other = otherNoteUsingAudio(
+    { transcriptionsDir, recordingsDir },
+    path.basename(folderPath),
+    audio,
+  );
+  if (other) {
+    const sidecar = await metadataService.getMetadata(audio).catch(() => null);
+    if (sidecar?.transcriptionPath && path.resolve(sidecar.transcriptionPath) === folderPath) {
+      await metadataService
+        .saveMetadata(audio, { transcriptionPath: path.join(transcriptionsDir, other) })
+        .catch(() => undefined);
     }
+    return { success: true };
   }
+  try {
+    fs.rmSync(audio, { force: true });
+  } catch (err) {
+    console.error('Failed to remove audio file:', err);
+  }
+  await metadataService.deleteMetadata(audio);
   return { success: true };
+}
+
+async function deleteNote(ctx: IpcContext, folderPath: unknown): Promise<DeleteResult> {
+  if (typeof folderPath !== 'string' || !folderPath) {
+    return { success: false, error: 'Invalid note' };
+  }
+  const transcriptionsDir = getTranscriptionsDir(app.getPath('userData'));
+  const resolved = path.resolve(folderPath);
+  // Only a note folder itself: a direct, non-hidden child of transcriptions/.
+  if (
+    path.dirname(resolved) !== path.resolve(transcriptionsDir) ||
+    path.basename(resolved).startsWith('.') ||
+    !ctx.isContainedTranscriptionPath(resolved)
+  ) {
+    return { success: false, error: 'Invalid note' };
+  }
+  return removeNote(ctx, resolved, () =>
+    fs.existsSync(path.join(resolved, META_JSON))
+      ? undefined
+      : { success: false, error: 'This note no longer exists.' },
+  );
 }
 
 // A "Download audio" restore of this note or its recording still running:
@@ -702,18 +777,11 @@ function otherNoteUsingAudio(
   id: string,
   audio: string,
 ): string | undefined {
-  return listNoteIds(opts.transcriptionsDir).find((other) => {
-    if (other === id) return false;
-    try {
-      const meta = JSON.parse(
-        fs.readFileSync(path.join(opts.transcriptionsDir, other, META_JSON), 'utf-8'),
-      ) as { audioFile?: unknown };
-      const audioFile = typeof meta.audioFile === 'string' ? meta.audioFile : undefined;
-      return localAudioOf({ audioFile }, opts.recordingsDir) === audio;
-    } catch {
-      return false;
-    }
-  });
+  return listNoteIds(opts.transcriptionsDir).find(
+    (other) =>
+      other !== id &&
+      noteRecording(path.join(opts.transcriptionsDir, other), opts.recordingsDir) === audio,
+  );
 }
 
 // Permanently removes a meeting: audio file, metadata JSON, and the
