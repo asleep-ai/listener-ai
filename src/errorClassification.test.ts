@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import { EmptyTranscriptionError } from './transcriptionErrors';
 import {
   isDiskFullError,
   isExpectedTranscriptionFailure,
   isNetworkUnreachableError,
+  isNoSpeechError,
   isProviderBillingError,
   isProviderOverloadedError,
 } from './errorClassification';
@@ -125,5 +127,15 @@ describe('cause graph traversal', () => {
       'wide',
     );
     assert.equal(isDiskFullError(wideMiss), false);
+  });
+});
+
+describe('isNoSpeechError', () => {
+  it('matches a no-speech result directly and through a wrapping error', () => {
+    const empty = new EmptyTranscriptionError('no speech');
+    assert.equal(isNoSpeechError(empty), true);
+    assert.equal(isNoSpeechError(new Error('annotated', { cause: empty })), true);
+    assert.equal(isNoSpeechError(new Error('fetch failed')), false);
+    assert.equal(isExpectedTranscriptionFailure(empty), true);
   });
 });

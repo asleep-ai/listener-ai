@@ -9,6 +9,7 @@ import {
   TRANSCRIPT_PREVIEW_CHARS,
   buildJudgeMaterial,
   countSpeakers,
+  transcriptDurationSeconds,
   estimateDurationSeconds,
   isNoteId,
   scanCleanup,
@@ -106,6 +107,19 @@ describe('countSpeakers', () => {
     assert.equal(countSpeakers('참가자1: 안녕\n참가자2: 네\n참가자1: 그럼'), 2);
     assert.equal(countSpeakers('[참가자 3]: hi\nSpeaker 1: yes\nspeaker1: again'), 2);
     assert.equal(countSpeakers('참가자 3명이 왔다.\nno labels here'), 0);
+  });
+});
+
+describe('transcriptDurationSeconds', () => {
+  it('takes the end of the last segment header', () => {
+    const text = [
+      '[Segment 1: 00:00:00 ~ 00:05:00]',
+      '참가자1: 안녕',
+      '[Segment 2: 00:05:00 ~ 01:35:19]',
+      '참가자1: 끝',
+    ].join('\n\n');
+    assert.equal(transcriptDurationSeconds(text), 3600 + 35 * 60 + 19);
+    assert.equal(transcriptDurationSeconds('참가자1: no headers'), undefined);
   });
 });
 
@@ -245,6 +259,7 @@ describe('scanCleanup', () => {
       const freshRow = recs.find((r) => r.title === 'Fresh')!;
       assert.equal(freshRow.transcribing, true);
       assert.equal(freshRow.durationSeconds, 90);
+      assert.equal(freshRow.durationEstimated, true);
       assert.equal(freshRow.empty, false);
       // Transcribing, and over a minute: neither can be deleted as it is.
       assert.equal(freshRow.deletable, false);
