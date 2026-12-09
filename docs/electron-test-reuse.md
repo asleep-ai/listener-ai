@@ -10,7 +10,7 @@ packaged artifacts never share a process.
 | Project         |     Cases | Process lifetime                | State reset                                                                                         |
 | --------------- | --------: | ------------------------------- | --------------------------------------------------------------------------------------------------- |
 | settings        |         5 | One development process         | Raw config, client caches, renderer, synthetic files                                                |
-| meeting-list    |         5 | Dev, or packaged (see below)    | Saved-note fixtures, config, renderer                                                               |
+| meeting-list    |         6 | Dev, or packaged (see below)    | Saved-note fixtures, config, renderer                                                               |
 | cutoff          |         2 | One development process         | Saved-note fixtures, config, renderer                                                               |
 | reload          |        25 | One development process         | Deferred jobs and exports, reservations, locks, IPC and provider overrides, renderer                |
 | live            |         9 | One development process         | Synthetic live capture, providers, config, renderer                                                 |
@@ -23,7 +23,7 @@ packaged artifacts never share a process.
 | package-smoke   |         1 | Fresh packaged process          | Packaged boot contract                                                                              |
 | settings-shots  | 1, opt-in | Fresh development process       | Independent screenshot evidence                                                                     |
 
-The normal run discovers 83 cases and expects 18 process launches (one fewer on Windows/Linux, where the menu Settings case does not apply), with the
+The normal run discovers 84 cases and expects 18 process launches (one fewer on Windows/Linux, where the menu Settings case does not apply), with the
 optional screenshot case skipped. Enabling `LISTENER_E2E_SHOTS` adds one launch.
 These are expected budgets, not execution evidence.
 

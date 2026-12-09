@@ -1,6 +1,6 @@
 import type {} from '../renderer/electronAPI';
 import { test, expect } from '@playwright/test';
-import { mkdirSync, readFileSync, writeFileSync, symlinkSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync, symlinkSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { ReusableApp } from './support/reusable-app';
 import { answerConfirm, scriptDialogs, scriptedDialogs, visibleWindows } from './support/dialogs';
@@ -220,6 +220,74 @@ test('saved meetings remain available without a recordings directory', async () 
     await page.locator('[data-note-path]').press('Enter');
     await expect(page.locator('dialog[open]')).toHaveCount(1);
     await expect(page.locator('#summary')).toContainText('Saved summary');
+  } finally {
+    await meetingApp.finish();
+  }
+});
+
+test('Clean up deletes short and empty recordings the user selected', async () => {
+  const dataDir = meetingApp.seed({ aiProvider: 'gemini', geminiApiKey: 'synthetic-unused-key' });
+  const { saveTranscription } =
+    require('../dist/outputService.js') as typeof import('../src/outputService');
+  const recordings = join(dataDir, 'recordings');
+  mkdirSync(recordings, { recursive: true });
+  mkdirSync(join(dataDir, 'metadata'), { recursive: true });
+  // Synthetic bytes have no readable header, so lengths come from the size
+  // estimate for 64 kbps Opus (8000 bytes per second).
+  const short = join(recordings, 'Tap_2026-10-20T00-00-00-000Z.webm');
+  const empty = join(recordings, 'Silent_2026-10-21T00-00-00-000Z.webm');
+  const flagged = join(recordings, 'Flagged_2026-10-22T00-00-00-000Z.webm');
+  const long = join(recordings, 'Weekly_2026-10-23T00-00-00-000Z.webm');
+  writeFileSync(short, Buffer.alloc(8000 * 3, 1));
+  writeFileSync(empty, Buffer.alloc(8000 * 600, 1));
+  writeFileSync(flagged, Buffer.alloc(8000 * 45, 1));
+  writeFileSync(long, Buffer.alloc(8000 * 600, 1));
+  const emptyNote = saveTranscription({
+    title: 'Silent',
+    audioFilePath: empty,
+    dataPath: dataDir,
+    result: { emoji: '', transcript: '', summary: '', keyPoints: [], actionItems: [] },
+  });
+  writeFileSync(
+    join(dataDir, 'metadata', 'Silent_2026-10-21T00-00-00-000Z.json'),
+    JSON.stringify({ filePath: empty, transcriptionPath: emptyNote }),
+  );
+  writeFileSync(
+    join(dataDir, 'metadata', 'Flagged_2026-10-22T00-00-00-000Z.json'),
+    JSON.stringify({ filePath: flagged, liveNotes: [{ offsetMs: 1000, text: 'keep' }] }),
+  );
+  const { page } = await meetingApp.start();
+  try {
+    await page.locator('#cleanupRecordingsButton').click();
+    const dialog = page.locator('#cleanupModal');
+    await expect(dialog).toHaveJSProperty('open', true);
+    const boxes = dialog.getByRole('checkbox', { name: /Tap|Silent|Flagged|Weekly/ });
+    await expect(boxes).toHaveCount(3);
+    await expect(dialog.getByRole('checkbox', { name: /Tap/ })).toBeChecked();
+    await expect(dialog.getByRole('checkbox', { name: /Silent.*Empty transcript/ })).toBeChecked();
+    // Flagged notes start unselected.
+    await expect(dialog.getByRole('checkbox', { name: /Flagged.*Has flagged notes/ })).not.toBeChecked();
+    await expect(dialog.getByRole('checkbox', { name: 'Select all' })).toHaveJSProperty(
+      'indeterminate',
+      true,
+    );
+
+    // A shorter threshold drops the 45 s recording but keeps the 3 s one.
+    await page.locator('#cleanupThreshold').selectOption('30');
+    await expect(boxes).toHaveCount(2);
+    await expect(dialog.getByRole('checkbox', { name: /Tap/ })).toBeChecked();
+    await page.locator('#cleanupThreshold').selectOption('60');
+    await expect(boxes).toHaveCount(3);
+
+    await expect(page.locator('#cleanupConfirm')).toHaveText('Delete 2');
+    await page.locator('#cleanupConfirm').click();
+    await expect(dialog).toHaveJSProperty('open', false);
+    expect(existsSync(short)).toBe(false);
+    expect(existsSync(empty)).toBe(false);
+    expect(existsSync(emptyNote)).toBe(false);
+    expect(existsSync(flagged)).toBe(true);
+    expect(existsSync(long)).toBe(true);
+    await expect(page.locator('[data-filepath]')).toHaveCount(2);
   } finally {
     await meetingApp.finish();
   }

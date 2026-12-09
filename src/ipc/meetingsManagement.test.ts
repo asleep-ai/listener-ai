@@ -87,12 +87,14 @@ describe('meetingsManagement.register', () => {
     };
   }
 
-  it('registers delete-meeting, export-recording-m4a, and merge-recordings channels', () => {
+  it('registers the meeting management channels', () => {
     assert.ok(registerFn, 'register should be importable');
     registerFn!(makeCtx());
     assert.deepEqual([...handlers.keys()].sort(), [
       'delete-meeting',
+      'delete-meetings',
       'export-recording-m4a',
+      'find-cleanup-candidates',
       'merge-recordings',
     ]);
   });
@@ -308,6 +310,66 @@ describe('meetingsManagement.register', () => {
   // Deleting the row of the recording still being written loses the
   // recording; its transcription then hits ENOENT (a reachable cause
   // consistent with LISTENER-AI-Q's breadcrumbs).
+  it('cleanup lists short recordings and batch-deletes them, never the active one', async () => {
+    userData = makeTempDir('cleanup-batch');
+    try {
+      const recordings = path.join(userData, 'recordings');
+      fs.mkdirSync(recordings, { recursive: true });
+      const active = path.join(recordings, 'Untitled_Meeting_2026-10-29T12-32-34-850Z.webm');
+      const short = path.join(recordings, 'Untitled_Meeting_2026-10-29T11-58-37-967Z.webm');
+      const long = path.join(recordings, 'Weekly_2026-10-28T09-00-00-000Z.webm');
+      fs.writeFileSync(active, Buffer.alloc(16, 1));
+      fs.writeFileSync(short, Buffer.alloc(16, 1));
+      fs.writeFileSync(long, Buffer.alloc(8000 * 600, 1));
+      const ctx = makeCtx(active);
+      ctx.ffmpegManager = {
+        ensureFFmpeg: async () => null,
+      } as unknown as IpcContext['ffmpegManager'];
+      let syncs = 0;
+      ctx.maybeAutoSync = () => {
+        syncs++;
+      };
+      registerFn!(ctx);
+
+      const found = (await handlers.get('find-cleanup-candidates')!({}, 60)) as {
+        success: boolean;
+        candidates: Array<{ path: string; reasons: string[] }>;
+      };
+      assert.equal(found.success, true);
+      assert.deepEqual(
+        found.candidates.map((c) => [c.path, c.reasons]),
+        [[short, ['short']]],
+      );
+
+      const outside = path.join(userData, 'elsewhere.webm');
+      fs.writeFileSync(outside, 'x');
+      const result = (await handlers.get('delete-meetings')!({}, [short, active, outside])) as {
+        success: boolean;
+        deleted: string[];
+        failed: Array<{ path: string; error: string }>;
+      };
+      assert.equal(result.success, true);
+      assert.deepEqual(result.deleted, [short]);
+      assert.deepEqual(
+        result.failed.map((f) => f.path),
+        [active, outside],
+      );
+      assert.equal(fs.existsSync(short), false);
+      assert.equal(fs.existsSync(active), true);
+      assert.equal(fs.existsSync(outside), true);
+      assert.equal(fs.existsSync(long), true);
+      assert.equal(syncs, 1);
+
+      const invalid = (await handlers.get('delete-meetings')!({}, 'not-an-array')) as {
+        success: boolean;
+      };
+      assert.equal(invalid.success, false);
+    } finally {
+      rmDir(userData);
+      userData = '/tmp/listener-ai-test';
+    }
+  });
+
   it('refuses to delete the recording that is still being written', async () => {
     userData = makeTempDir('delete-active');
     try {

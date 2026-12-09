@@ -39,6 +39,7 @@ import type {
   RecordingStateSnapshot,
 } from './recordingState';
 import type { FileInfoResult } from './services/fileInfoTypes';
+import type { CleanupCandidate } from './sessionCleanup';
 import type { SyncProgressEvent } from './services/syncEngine';
 
 // Only the main process's explicit background-test opt-in passes this argument.
@@ -431,6 +432,21 @@ const api = {
     audioFilePath: string,
   ): Promise<{ success: true } | { success: false; error: string }> =>
     invoke('delete-meeting', audioFilePath),
+
+  // Recordings too short or with an empty transcript, for the Clean up dialog.
+  findCleanupCandidates: (
+    thresholdSeconds: number,
+  ): Promise<
+    { success: true; candidates: CleanupCandidate[] } | { success: false; error: string }
+  > => invoke('find-cleanup-candidates', thresholdSeconds),
+
+  // Batch form of deleteMeeting: one list refresh and one Drive sync.
+  deleteMeetings: (
+    audioFilePaths: string[],
+  ): Promise<
+    | { success: true; deleted: string[]; failed: Array<{ path: string; error: string }> }
+    | { success: false; error: string }
+  > => invoke('delete-meetings', audioFilePaths),
 
   // Merge multiple recordings into a single re-transcribed note
   mergeRecordings: (opts: {

@@ -256,9 +256,12 @@
     <div class="recordings-section">
       <div class="recordings-header">
         <h2 id="recordingsHeading">Recent Recordings</h2>
-        <button id="openFolderButton" class="folder-button" title="Open recordings folder">
-          📁
-        </button>
+        <div class="recordings-header-actions">
+          <button id="cleanupRecordingsButton" class="cleanup-button" type="button">Clean up…</button>
+          <button id="openFolderButton" class="folder-button" title="Open recordings folder">
+            📁
+          </button>
+        </div>
       </div>
       <p id="driveSyncStatus" class="drive-sync-status" hidden></p>
       <div class="search-row">
@@ -778,6 +781,35 @@
       <div class="modal-buttons">
         <button id="deleteRecordingCancel" class="cancel-button">Cancel</button>
         <button id="deleteRecordingConfirm" class="save-button">Delete</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Clean up short or empty recordings -->
+  <dialog id="cleanupModal" class="modal" aria-labelledby="cleanupHeading" aria-describedby="cleanupHint">
+    <div class="modal-content merge-modal-content">
+      <div class="modal-header">
+        <h2 id="cleanupHeading">Clean up recordings</h2>
+        <button type="button" class="close" id="cleanupClose" aria-label="Close">&times;</button>
+      </div>
+      <p id="cleanupHint" class="merge-hint">Recordings shorter than the length below, or whose transcript came back empty. Deleting removes the audio, transcript, and notes, and the deletion syncs to Google Drive when sync is on. Recordings with flagged notes start unselected.</p>
+      <div class="merge-title-row">
+        <label for="cleanupThreshold">Shorter than</label>
+        <select id="cleanupThreshold">
+          <option value="30">30 seconds</option>
+          <option value="60" selected>1 minute</option>
+          <option value="120">2 minutes</option>
+          <option value="300">5 minutes</option>
+        </select>
+      </div>
+      <div class="cleanup-select-row">
+        <label class="cleanup-select-all"><input type="checkbox" id="cleanupSelectAll" /> Select all</label>
+      </div>
+      <ul id="cleanupList" class="merge-list cleanup-list" aria-label="Recordings to delete"></ul>
+      <p id="cleanupStatus" class="merge-status" role="status"></p>
+      <div class="modal-buttons">
+        <button id="cleanupCancel" class="cancel-button" type="button">Cancel</button>
+        <button id="cleanupConfirm" class="save-button" type="button" disabled>Delete</button>
       </div>
     </div>
   </dialog>

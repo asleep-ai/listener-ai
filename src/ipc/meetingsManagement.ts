@@ -11,6 +11,11 @@ import { reportError } from '../sentry';
 import { concatAudioFiles } from '../services/audioConcatService';
 import { withAudioReadLease } from '../services/localAudioStorage';
 import { metadataService } from '../services/metadataService';
+import {
+  CLEANUP_THRESHOLD_SECONDS,
+  findCleanupCandidates,
+  parseFfmpegDuration,
+} from '../sessionCleanup';
 import { type TranscriptionJobHandle, pathKeys, transcriptionJobs } from '../transcriptionJobs';
 import { notCloudAudio } from './transcription';
 import type { IpcContext } from './types';
@@ -27,54 +32,12 @@ export function register(ctx: IpcContext): void {
   // until the next 60s timer tick.
   ipcMain.handle('delete-meeting', async (_, audioFilePath: string) => {
     try {
-      if (!audioFilePath || typeof audioFilePath !== 'string') {
-        return { success: false as const, error: 'Invalid audio file path' };
-      }
-      const recordingsDir = path.join(app.getPath('userData'), 'recordings');
-      const resolved = path.resolve(audioFilePath);
-      if (!resolved.startsWith(recordingsDir + path.sep)) {
-        return { success: false as const, error: 'Path is outside the recordings directory' };
-      }
-
-      // The recording still being written is listed like any other file, but
-      // deleting it unlinks the open file: capture continues into nothing and
-      // the stopped recording is gone, so its transcription fails with ENOENT.
-      const activePath = ctx.getActiveRecordingPath();
-      if (activePath && pathKeys(activePath).some((key) => pathKeys(resolved).includes(key))) {
-        return {
-          success: false as const,
-          error: 'This recording is still in progress. Stop recording before deleting it.',
-        };
-      }
-
-      // Pull metadata first so we know whether to clean up a transcription
-      // folder. Missing metadata is fine (raw recording never transcribed).
-      const meta = await metadataService.getMetadata(resolved);
-      if (meta?.transcriptionPath && ctx.isContainedTranscriptionPath(meta.transcriptionPath)) {
-        try {
-          await withMeetingLock(meta.transcriptionPath, () =>
-            fs.rmSync(meta.transcriptionPath!, { recursive: true, force: true }),
-          );
-        } catch (err) {
-          console.error('Failed to remove transcription folder:', err);
-          // Continue -- audio cleanup still useful even if folder rm partially failed.
-        }
-      }
-
-      try {
-        fs.rmSync(resolved, { force: true });
-      } catch (err) {
-        console.error('Failed to remove audio file:', err);
-      }
-
-      await metadataService.deleteMetadata(resolved);
+      const result = await deleteMeetingFiles(ctx, audioFilePath);
+      if (!result.success) return result;
 
       // Refresh the renderer's list immediately; auto-sync to Drive in the
       // background so the deletion propagates to other devices via tombstone.
-      const mainWindow = ctx.getMainWindow();
-      if (mainWindow && !mainWindow.isDestroyed()) {
-        mainWindow.webContents.send('recordings-changed');
-      }
+      notifyRecordingsChanged(ctx);
       ctx.maybeAutoSync();
 
       return { success: true as const };
@@ -86,6 +49,73 @@ export function register(ctx: IpcContext): void {
         error: error instanceof Error ? error.message : String(error),
       };
     }
+  });
+
+  // Recordings that are too short, or whose transcription came back empty,
+  // for the "Clean up" dialog. Recordings in progress or used by a running
+  // transcription/merge job are never offered.
+  ipcMain.handle('find-cleanup-candidates', async (_, thresholdSeconds: unknown) => {
+    try {
+      const threshold =
+        typeof thresholdSeconds === 'number' &&
+        Number.isFinite(thresholdSeconds) &&
+        thresholdSeconds > 0
+          ? thresholdSeconds
+          : CLEANUP_THRESHOLD_SECONDS[0];
+      const ffmpegPath = await ctx.ffmpegManager.ensureFFmpeg().catch(() => null);
+      const candidates = await findCleanupCandidates({
+        recordingsDir: path.join(app.getPath('userData'), 'recordings'),
+        thresholdSeconds: threshold,
+        readSidecar: (audioPath) => metadataService.getMetadata(audioPath),
+        probeDuration: ffmpegPath
+          ? (audioPath) => probeHeaderDuration(ffmpegPath, audioPath)
+          : undefined,
+        isBusy: (audioPath) => isBusyRecording(ctx, audioPath),
+        isContainedTranscriptionPath: (p): p is string => ctx.isContainedTranscriptionPath(p),
+      });
+      return { success: true as const, candidates };
+    } catch (error) {
+      reportError(error, { operation: 'meeting.cleanup-scan', severity: 'warning' });
+      return {
+        success: false as const,
+        error: error instanceof Error ? error.message : String(error),
+      };
+    }
+  });
+
+  // Deletes several recordings with the same checks as delete-meeting, then
+  // refreshes the list and starts one Drive sync for the whole batch.
+  ipcMain.handle('delete-meetings', async (_, audioFilePaths: unknown) => {
+    if (!Array.isArray(audioFilePaths)) {
+      return { success: false as const, error: 'Invalid audio file paths' };
+    }
+    const deleted: string[] = [];
+    const failed: Array<{ path: string; error: string }> = [];
+    for (const audioFilePath of audioFilePaths) {
+      try {
+        if (typeof audioFilePath === 'string' && isBusyRecording(ctx, audioFilePath)) {
+          failed.push({
+            path: audioFilePath,
+            error: 'This recording is in use. Try again when it finishes.',
+          });
+          continue;
+        }
+        const result = await deleteMeetingFiles(ctx, audioFilePath);
+        if (result.success) deleted.push(audioFilePath);
+        else failed.push({ path: String(audioFilePath), error: result.error });
+      } catch (error) {
+        reportError(error, { operation: 'meeting.delete', severity: 'warning' });
+        failed.push({
+          path: String(audioFilePath),
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
+    if (deleted.length > 0) {
+      notifyRecordingsChanged(ctx);
+      ctx.maybeAutoSync();
+    }
+    return { success: true as const, deleted, failed };
   });
 
   ipcMain.handle('export-recording-m4a', async (_, srcPath: string) => {
@@ -438,4 +468,94 @@ async function runMerge(
 // The resolved directory of a path whose file may not exist (yet).
 function realDir(p: string): Promise<string | null> {
   return fs.promises.realpath(path.dirname(path.resolve(p))).catch(() => null);
+}
+
+function notifyRecordingsChanged(ctx: IpcContext): void {
+  const mainWindow = ctx.getMainWindow();
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('recordings-changed');
+  }
+}
+
+// The recording still being written, or one a running transcription or merge
+// job reads.
+function isBusyRecording(ctx: IpcContext, audioFilePath: string): boolean {
+  const resolved = path.resolve(audioFilePath);
+  const activePath = ctx.getActiveRecordingPath();
+  if (activePath && pathKeys(activePath).some((key) => pathKeys(resolved).includes(key)))
+    return true;
+  return (
+    transcriptionJobs.findActive(resolved, 'transcribe') !== undefined ||
+    transcriptionJobs.findActive(resolved, 'merge') !== undefined
+  );
+}
+
+// Reads only the container header (no decode), so it returns in milliseconds
+// even for long recordings. ffmpeg exits non-zero without an output file;
+// the header is still on stderr.
+async function probeHeaderDuration(
+  ffmpegPath: string,
+  audioPath: string,
+): Promise<number | undefined> {
+  const stderr = await execFileAsync(ffmpegPath, ['-hide_banner', '-i', audioPath], {
+    timeout: 10_000,
+  })
+    .then((r) => r.stderr)
+    .catch((error: { stderr?: string }) => error.stderr ?? '');
+  return parseFfmpegDuration(stderr);
+}
+
+// Permanently removes a meeting: audio file, metadata JSON, and the
+// transcription folder (if one exists). Containment-checks every path
+// before touching disk so a buggy or compromised renderer can't aim
+// fs.rmSync at arbitrary locations. Callers refresh the list and trigger a
+// Drive sync afterward so the Phase 3C tombstone propagation kicks in --
+// otherwise the user wouldn't see the deletion mirrored on their other
+// devices until the next 60s timer tick.
+async function deleteMeetingFiles(
+  ctx: IpcContext,
+  audioFilePath: unknown,
+): Promise<{ success: true } | { success: false; error: string }> {
+  if (!audioFilePath || typeof audioFilePath !== 'string') {
+    return { success: false, error: 'Invalid audio file path' };
+  }
+  const recordingsDir = path.join(app.getPath('userData'), 'recordings');
+  const resolved = path.resolve(audioFilePath);
+  if (!resolved.startsWith(recordingsDir + path.sep)) {
+    return { success: false, error: 'Path is outside the recordings directory' };
+  }
+
+  // The recording still being written is listed like any other file, but
+  // deleting it unlinks the open file: capture continues into nothing and
+  // the stopped recording is gone, so its transcription fails with ENOENT.
+  const activePath = ctx.getActiveRecordingPath();
+  if (activePath && pathKeys(activePath).some((key) => pathKeys(resolved).includes(key))) {
+    return {
+      success: false,
+      error: 'This recording is still in progress. Stop recording before deleting it.',
+    };
+  }
+
+  // Pull metadata first so we know whether to clean up a transcription
+  // folder. Missing metadata is fine (raw recording never transcribed).
+  const meta = await metadataService.getMetadata(resolved);
+  if (meta?.transcriptionPath && ctx.isContainedTranscriptionPath(meta.transcriptionPath)) {
+    try {
+      await withMeetingLock(meta.transcriptionPath, () =>
+        fs.rmSync(meta.transcriptionPath!, { recursive: true, force: true }),
+      );
+    } catch (err) {
+      console.error('Failed to remove transcription folder:', err);
+      // Continue -- audio cleanup still useful even if folder rm partially failed.
+    }
+  }
+
+  try {
+    fs.rmSync(resolved, { force: true });
+  } catch (err) {
+    console.error('Failed to remove audio file:', err);
+  }
+
+  await metadataService.deleteMetadata(resolved);
+  return { success: true };
 }

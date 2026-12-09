@@ -889,6 +889,28 @@ h1 {
   border-color: #e2e8f0;
 }
 
+.recordings-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.cleanup-button {
+  background: none;
+  border: 1px solid #e2e8f0;
+  border-radius: 7px;
+  padding: 4px 10px;
+  font-size: 12px;
+  color: #475569;
+  cursor: pointer;
+  transition: background-color 0.15s, border-color 0.15s;
+}
+
+.cleanup-button:hover {
+  background-color: #f1f5f9;
+  border-color: #cbd5e1;
+}
+
 .recordings-list {
   max-height: calc(100vh - 240px);
   overflow-y: auto;
@@ -3369,6 +3391,32 @@ h1 {
 
 .merge-list li:not(.selected) .merge-list-order {
   display: none;
+}
+
+.cleanup-select-row {
+  padding: 0 24px 8px;
+  font-size: 13px;
+  color: #2c3e50;
+}
+
+.cleanup-select-all {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+
+.cleanup-list li {
+  padding: 0;
+}
+
+.cleanup-list label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 12px;
+  cursor: pointer;
 }
 
 .merge-list-empty {
