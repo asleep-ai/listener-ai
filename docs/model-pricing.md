@@ -8,12 +8,12 @@ When prices drift, update the date in the cell and re-cite from the provider's o
 
 | Use case | Provider config | Model | Pricing | Notes |
 |---|---|---|---|---|
-| Transcription (Gemini) | `geminiFlashModel` | gemini-2.5-flash | $1.00/M audio-input tokens, $2.50/M output | Audio input only at this rate; text/image input is $0.30/M. Speaker diarization works via prompt instructions. |
+| Transcription (Gemini) | `geminiFlashModel` | gemini-3.5-flash-lite | $0.30/M input (audio and text), $2.50/M output | Default since 2026-12; replaces gemini-2.5-flash, which Google shut down 2026-12-01 and routes here. Speaker diarization works via prompt instructions. The quality judge uses the same model. |
 | Summary (Gemini) | `geminiModel` | gemini-3.6-flash | $1.50/M input, $7.50/M output (introductory $0.75/$3.75 through 2026-12-31) | Native thinking on (`thinking_level` configurable via `geminiThinkingLevel`: low/medium/high, default medium). Output billing includes thought tokens. |
 | Transcription (OpenAI API, explicit) | `transcriptionProvider=openai`, `openaiApiKey`, `openaiTranscriptionModel` | gpt-4o-transcribe-diarize (default) | $0.006/min, billed to the user's OpenAI API account | Native speaker labels; rejects `prompt`, so `knownWords` is dropped. Switch to `gpt-4o-transcribe` for glossary support without speaker labels; `gpt-transcribe` also takes a glossary but is Custom-only and unpriced (usage records $0, unknown model). |
 | Summary + agent (ChatGPT plan) | `aiProvider=chatgpt`, `chatgptModel` | account-specific list from `GET /v1/models` | Counted against the user's ChatGPT Plus/Pro plan usage limits; no per-token charge to an API account | Sign in with ChatGPT. No `temperature`, `max_output_tokens`, or other unsupported Responses fields. Cannot process audio. |
-| Live transcription (streaming) | `liveSttProvider`, `openaiLiveTranscriptionModel` | gpt-realtime-whisper or gemini-3.1-flash-live-preview | OpenAI: $0.017/min. Gemini: ~$0.005/min input audio | Auto mode tries OpenAI Realtime with a direct OpenAI API key, then Gemini Live, then chunked fallback. |
-| Live translation (streaming captions) | `liveSttProvider`, `openaiLiveTranslationModel`, `liveTranslationLanguage` | gpt-realtime-translate or gemini-3.5-live-translate-preview | OpenAI: $0.034/min. Gemini: $0.0053/min input audio + $0.0315/min output audio | OpenAI Realtime live translation requires a standard OpenAI API key; ChatGPT sign-in does not cover it. |
+| Live transcription (streaming) | `liveSttProvider`, `openaiLiveTranscriptionModel` | gpt-realtime-whisper or gemini-4-live | OpenAI: $0.017/min. Gemini: ~$0.005/min input audio | Auto mode tries OpenAI Realtime with a direct OpenAI API key, then Gemini Live, then chunked fallback. |
+| Live translation (streaming captions) | `liveSttProvider`, `openaiLiveTranslationModel`, `liveTranslationLanguage` | gpt-realtime-translate or gemini-4-live-translate | OpenAI: $0.034/min. Gemini: $0.0053/min input audio + $0.0315/min output audio | OpenAI Realtime live translation requires a standard OpenAI API key; ChatGPT sign-in does not cover it. |
 | Transcription (Soniox, opt-in) | `transcriptionProvider=soniox`, `sonioxApiKey` | stt-async-v6 | $0.10/hr ($0.00167/min) | Diarization, language identification, formatting and translation bundled at that price. Whole file in one job up to 300 min, so speaker ids stay consistent. |
 | Live transcription (Soniox, opt-in) | `liveSttProvider=soniox`, `sonioxApiKey` | stt-rt-v6 | $0.12/hr ($0.002/min) | Explicit opt-in only, never chosen by `auto`. Diarization off in realtime by decision D5. |
 
@@ -36,11 +36,12 @@ All prices per 1M tokens unless noted.
 | Model | Input | Output | Notes |
 |---|---|---|---|
 | gemini-3.6-flash | $1.50 | $7.50 | Default summary model since 2026-12. Introductory $0.75/$3.75 through 2026-12-31. Same 1M ctx, 65k max output and thinking levels as 3.5 Flash. |
+| gemini-3.5-flash-lite | $0.30 | $2.50 | Transcription default and quality judge since 2026-12. Audio input is billed at the text rate. GA 2026-07-21. |
 | gemini-3.5-flash | $1.50 | $9.00 | Previous default; removed from AI Studio, the API id now routes to 3.6 Flash. GA 2026-05-19. Native always-on thinking; output billing includes thought tokens. 1M ctx, 65k max output. |
-| gemini-2.5-pro (≤200k ctx) | $1.25 | $10.00 | Previous default summary model. Context cache: $0.125/M/hr storage |
+| gemini-2.5-pro (≤200k ctx) | $1.25 | $10.00 | Shut down 2026-12-01; Google routes it to gemini-3.8-flash. Previous default summary model. Context cache: $0.125/M/hr storage |
 | gemini-2.5-pro (>200k ctx) | $2.50 | $15.00 | Same model, higher-context tier |
 | gemini-2.5-flash (text/image/video in) | $0.30 | $2.50 | Context cache: $0.03/M/hr |
-| gemini-2.5-flash (audio in) | $1.00 | $2.50 | Output price same regardless of input modality; current transcription default |
+| gemini-2.5-flash (audio in) | $1.00 | $2.50 | Shut down 2026-12-01; Google routes it to gemini-3.5-flash-lite. Previous transcription default |
 
 Batch tier: 50% of standard. Priority tier: ~1.8× standard. Source: <https://ai.google.dev/pricing> (verified 2026-05-13).
 
@@ -94,7 +95,7 @@ All verified 2026-05-13.
 
 ## Speaker diarization options
 
-The Gemini path natively returns "참가자1: ... / 참가자2: ..." because `gemini-2.5-flash` is a multimodal LLM and follows the system prompt. The OpenAI path through `/v1/audio/transcriptions` does not — `prompt` is documented as a vocabulary/style hint only. Three viable paths if speaker labels are needed on the OpenAI side:
+The Gemini path natively returns "참가자1: ... / 참가자2: ..." because `gemini-3.5-flash-lite` is a multimodal LLM and follows the system prompt. The OpenAI path through `/v1/audio/transcriptions` does not — `prompt` is documented as a vocabulary/style hint only. Three viable paths if speaker labels are needed on the OpenAI side:
 
 1. **`gpt-4o-transcribe-diarize`** (default since this PR) — same endpoint, same price, native diarization. Loses the `prompt` parameter, so user glossaries (`knownWords`) can't be passed. Output is `{segments: [{speaker, start, end, text}]}` which we remap onto our `참가자N` convention.
 2. **Post-process via the chat provider** — transcribe with `gpt-4o-transcribe` as today, then send the plain transcript to `gpt-5.5` with a "label by speaker" instruction. Adds one round-trip; quality drops for 3+ speakers since the model can only infer from conversational cues, not voice.

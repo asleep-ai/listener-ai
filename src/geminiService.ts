@@ -729,7 +729,7 @@ const QUALITY_RETRY_TRANSCRIPT_PROMPT = `Transcribe the speech in this audio exa
 - If there is no clearly intelligible speech, return exactly ${NO_SPEECH_SENTINEL}.
 - Return only the transcript text.`;
 
-const GEMINI_QUALITY_JUDGE_MODEL = 'gemini-2.5-flash-lite';
+const GEMINI_QUALITY_JUDGE_MODEL = 'gemini-3.5-flash-lite';
 
 const QUALITY_JUDGE_PROMPT = `You are a conservative judge of ASR repetition-loop artifacts. You receive exactly one transcription segment and must return strict JSON with this shape:
 {"looped": boolean, "reason": string}
