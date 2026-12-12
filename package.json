@@ -1,6 +1,6 @@
 {
   "name": "listener-ai",
-  "version": "2.21.0",
+  "version": "2.22.0",
   "packageManager": "pnpm@12.21.0",
   "engines": {
     "node": ">=22.19"
