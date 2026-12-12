@@ -5,8 +5,17 @@ import {
   LEGACY_CODEX_TRANSCRIPTION_MESSAGE,
   autoModeSkipMessage,
   chatgptPlaceholderModel,
+  geminiClientOptions,
   showLegacyCodexNotice,
 } from './aiProvider';
+
+describe('geminiClientOptions', () => {
+  // @google/genai 3.x defaults to the v1 API, which has no Live endpoint;
+  // dropping the pin would break Gemini Live captions outright.
+  it('pins the v1beta API for direct @google/genai clients', () => {
+    assert.deepEqual(geminiClientOptions('key'), { apiKey: 'key', apiVersion: 'v1beta' });
+  });
+});
 
 describe('autoModeSkipMessage', () => {
   it('names the unresolvable selection instead of a missing key (migrated ChatGPT + auto)', () => {

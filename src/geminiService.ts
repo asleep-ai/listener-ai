@@ -10,6 +10,7 @@ import {
   DEFAULT_GEMINI_THINKING_LEVEL,
   DEFAULT_OPENAI_TRANSCRIPTION_MODEL,
   type GeminiThinkingLevel,
+  geminiClientOptions,
 } from './aiProvider';
 import { mimeTypeForExtension } from './audioFormats';
 import { ChatGPTInferenceError } from './chatgptResponses';
@@ -1013,9 +1014,10 @@ export class GeminiService {
     if (this.provider === 'gemini' && !options.apiKey && !this.transcriptionOnly) {
       throw new Error('Gemini API key is required for the Gemini provider.');
     }
-    if (needsGemini && options.apiKey) {
+    const geminiApiKey = options.apiKey;
+    if (needsGemini && geminiApiKey) {
       this.ai = loadGoogleGenAi().then(
-        ({ GoogleGenAI }) => new GoogleGenAI({ apiKey: options.apiKey }),
+        ({ GoogleGenAI }) => new GoogleGenAI(geminiClientOptions(geminiApiKey)),
       );
       // Nobody awaits this.ai until the first API call; without a handler a
       // module-load failure (packaging bug) would crash the process as an

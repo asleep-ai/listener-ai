@@ -51,8 +51,10 @@ export interface ModelPricing {
 export const MODEL_PRICING: Record<string, ModelPricing> = {
   // Gemini transcription: @google/genai SDK direct call. Audio-token rates can
   // override text rates when kind is 'transcription'.
-  // Standard rates; Google lists an introductory $0.75/$3.75 for 3.6 Flash
-  // through 2026-12-31. 3.5 Flash stays for older usage rows and overrides.
+  // Standard rates; Google lists an introductory $0.75/$3.75 for 3.8 and 3.6
+  // Flash through 2026-12-31. 3.6 Flash was the summary default before 3.8;
+  // 3.5 Flash stays for older usage rows and overrides.
+  'gemini-3.8-flash': { input: 1.5, output: 7.5 },
   'gemini-3.6-flash': { input: 1.5, output: 7.5 },
   'gemini-3.5-flash': { input: 1.5, output: 9.0 },
   // Transcription default and quality judge. Audio input costs the same as text.

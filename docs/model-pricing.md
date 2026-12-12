@@ -9,7 +9,7 @@ When prices drift, update the date in the cell and re-cite from the provider's o
 | Use case | Provider config | Model | Pricing | Notes |
 |---|---|---|---|---|
 | Transcription (Gemini) | `geminiFlashModel` | gemini-3.5-flash-lite | $0.30/M input (audio and text), $2.50/M output | Default since 2026-12; replaces gemini-2.5-flash, which Google shut down 2026-12-01 and routes here. Speaker diarization works via prompt instructions. The quality judge uses the same model. |
-| Summary (Gemini) | `geminiModel` | gemini-3.6-flash | $1.50/M input, $7.50/M output (introductory $0.75/$3.75 through 2026-12-31) | Native thinking on (`thinking_level` configurable via `geminiThinkingLevel`: low/medium/high, default medium). Output billing includes thought tokens. |
+| Summary (Gemini) | `geminiModel` | gemini-3.8-flash | $1.50/M input, $7.50/M output (introductory $0.75/$3.75 through 2026-12-31) | Native thinking on (`thinking_level` configurable via `geminiThinkingLevel`: low/medium/high, default medium). Output billing includes thought tokens. |
 | Transcription (OpenAI API, explicit) | `transcriptionProvider=openai`, `openaiApiKey`, `openaiTranscriptionModel` | gpt-4o-transcribe-diarize (default) | $0.006/min, billed to the user's OpenAI API account | Native speaker labels; rejects `prompt`, so `knownWords` is dropped. Switch to `gpt-4o-transcribe` for glossary support without speaker labels; `gpt-transcribe` also takes a glossary but is Custom-only and unpriced (usage records $0, unknown model). |
 | Summary + agent (ChatGPT plan) | `aiProvider=chatgpt`, `chatgptModel` | account-specific list from `GET /v1/models` | Counted against the user's ChatGPT Plus/Pro plan usage limits; no per-token charge to an API account | Sign in with ChatGPT. No `temperature`, `max_output_tokens`, or other unsupported Responses fields. Cannot process audio. |
 | Live transcription (streaming) | `liveSttProvider`, `openaiLiveTranscriptionModel` | gpt-realtime-whisper or gemini-4-live | OpenAI: $0.017/min. Gemini: ~$0.005/min input audio | Auto mode tries OpenAI Realtime with a direct OpenAI API key, then Gemini Live, then chunked fallback. |
@@ -35,7 +35,8 @@ All prices per 1M tokens unless noted.
 
 | Model | Input | Output | Notes |
 |---|---|---|---|
-| gemini-3.6-flash | $1.50 | $7.50 | Default summary model since 2026-12. Introductory $0.75/$3.75 through 2026-12-31. Same 1M ctx, 65k max output and thinking levels as 3.5 Flash. |
+| gemini-3.8-flash | $1.50 | $7.50 | Default summary model since 2026-12 (needs pi-ai 1.x). Introductory $0.75/$3.75 through 2026-12-31. 1M ctx, 64k max output, thinking levels low/medium/high (no minimal). |
+| gemini-3.6-flash | $1.50 | $7.50 | Previous default summary model (2026-12, before 3.8). Introductory $0.75/$3.75 through 2026-12-31. Same 1M ctx, 65k max output and thinking levels as 3.5 Flash. |
 | gemini-3.5-flash-lite | $0.30 | $2.50 | Transcription default and quality judge since 2026-12. Audio input is billed at the text rate. GA 2026-07-21. |
 | gemini-3.5-flash | $1.50 | $9.00 | Previous default; removed from AI Studio, the API id now routes to 3.6 Flash. GA 2026-05-19. Native always-on thinking; output billing includes thought tokens. 1M ctx, 65k max output. |
 | gemini-2.5-pro (≤200k ctx) | $1.25 | $10.00 | Shut down 2026-12-01; Google routes it to gemini-3.8-flash. Previous default summary model. Context cache: $0.125/M/hr storage |

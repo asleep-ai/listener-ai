@@ -15,6 +15,7 @@ import {
   DEFAULT_OPENAI_LIVE_TRANSCRIPTION_MODEL,
   DEFAULT_OPENAI_LIVE_TRANSLATION_MODEL,
   DEFAULT_OPENAI_REALTIME_SESSION_MODEL,
+  geminiClientOptions,
   type LiveSttProvider,
 } from './aiProvider';
 
@@ -508,7 +509,7 @@ export class GeminiLiveSession implements LiveSttSession {
     if (!apiKey) throw new Error('Gemini API key is not configured.');
     const translate = config.translate !== false;
     const { GoogleGenAI, Modality } = await loadGoogleGenAi();
-    const ai = new GoogleGenAI({ apiKey });
+    const ai = new GoogleGenAI(geminiClientOptions(apiKey));
     const connectFn = deps.connect ?? ((params) => ai.live.connect(params));
     const sleepFn = deps.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
     const connectTimeoutMs = deps.connectTimeoutMs ?? CONNECT_TIMEOUT_MS;
@@ -560,9 +561,9 @@ export class GeminiLiveSession implements LiveSttSession {
 
   private async connect(isResume: boolean): Promise<void> {
     // Only a fully established connection may drive the reconnect loop.
-    // @google/genai 2.16 resolves connect() only after the server's
-    // setupComplete message and leaves it pending forever when the socket
-    // closes earlier, so any close before our race settles -- pre-open or in
+    // @google/genai resolves connect() only after the server's setupComplete
+    // message (3.x rejects, 2.16 stayed pending, when the socket closes
+    // earlier), so any close before our race settles -- pre-open or in
     // the open-but-not-set-up window -- means this attempt never came up: fail
     // the connect so create()/the reconnect loop can fall back or retry,
     // instead of spinning a background reconnect over an attempt the caller is

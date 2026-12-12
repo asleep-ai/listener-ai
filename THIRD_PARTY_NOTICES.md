@@ -4,10 +4,10 @@ This project uses third-party packages under their own licenses. The entries bel
 
 ## @earendil-works/pi-ai
 
-- Version: 0.74.0
+- Version: 1.9.1
 - License: MIT
 - Copyright: Mario Zechner
-- Source: https://github.com/earendil-works/pi-mono/tree/main/packages/ai
+- Source: https://github.com/earendil-works/pi/tree/main/packages/ai
 
 MIT License
 
@@ -19,7 +19,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 ## openai
 
-- Version: 6.26.0 (transitive dependency of `@earendil-works/pi-ai`)
+- Version: 7.59.0 (transitive dependency of `@earendil-works/pi-ai`)
 - License: Apache-2.0
 - Copyright: OpenAI
 - Source: https://github.com/openai/openai-node
@@ -28,7 +28,7 @@ The full Apache License, Version 2.0 text is included in the published `openai` 
 
 ## jose
 
-- Version: 6.2.12
+- Version: 6.3.1
 - License: MIT
 - Copyright: Filip Skokan
 - Source: https://github.com/panva/jose

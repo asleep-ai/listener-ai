@@ -13,10 +13,9 @@ export const MAX_RECONNECT_ATTEMPTS = 5;
 export const RECONNECT_BASE_DELAY_MS = 500;
 export const RECONNECT_MAX_DELAY_MS = 4_000;
 export const RECONNECT_STABLE_MS = 30_000;
-// @google/genai (2.16) resolves ai.live.connect only after the server's
-// setupComplete message and never settles it when the socket errors/closes
-// first -- whether that close lands before onopen or in the open-but-not-set-up
-// window. Our onclose handler fails the attempt for both cases; the timeout
+// @google/genai resolves ai.live.connect only after the server's setupComplete
+// message. When the socket errors/closes first -- before onopen or in the
+// open-but-not-set-up window -- 2.16 never settled it and 3.x rejects it. Our onclose handler fails the attempt for both cases; the timeout
 // bounds the remaining silent hangs (dead network, no close event) so a wedged
 // attempt fails and the loop can retry or give up.
 export const CONNECT_TIMEOUT_MS = 15_000;

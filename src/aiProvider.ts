@@ -29,7 +29,14 @@ export type BatchSttProvider = 'gemini' | 'openai' | 'soniox';
 
 export const DEFAULT_TRANSCRIPTION_PROVIDER: TranscriptionProvider = 'auto';
 
-export const DEFAULT_GEMINI_MODEL = 'gemini-3.6-flash';
+export const DEFAULT_GEMINI_MODEL = 'gemini-3.8-flash';
+
+// Constructor options for every direct `@google/genai` client. 3.x defaults to
+// the `v1` API, which has no Live endpoint; keep the `v1beta` surface (Live,
+// files API, preview models) that transcription and live captions use.
+export function geminiClientOptions(apiKey: string): { apiKey: string; apiVersion: 'v1beta' } {
+  return { apiKey, apiVersion: 'v1beta' };
+}
 export const DEFAULT_GEMINI_FLASH_MODEL = 'gemini-3.5-flash-lite';
 // Gemini 3.x replaces the older numeric `thinking_budget` knob with a coarse
 // level. We expose low/medium/high to users; the older Pro-only `minimal` and

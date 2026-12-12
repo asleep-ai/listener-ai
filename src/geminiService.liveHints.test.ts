@@ -33,6 +33,27 @@ async function fauxGoogle() {
   return { pi, faux };
 }
 
+// pi-ai 1.x hands providers a normalized transcript: the system prompt and the
+// tool declarations travel on leading system messages.
+type TranscriptLike = {
+  messages: Array<{ role: string; content?: unknown; toolsAdded?: unknown[] }>;
+};
+function systemPromptOf(context: TranscriptLike): string {
+  return context.messages
+    .filter((message) => message.role === 'system')
+    .map((message) =>
+      typeof message.content === 'string'
+        ? message.content
+        : (message.content as Array<{ text?: string }>).map((part) => part.text ?? '').join(''),
+    )
+    .join('\n');
+}
+function toolsOf(context: TranscriptLike): unknown[] {
+  return context.messages.flatMap((message) =>
+    message.role === 'system' ? (message.toolsAdded ?? []) : [],
+  );
+}
+
 function service(): GeminiService {
   return new GeminiService({
     provider: 'gemini',
@@ -64,7 +85,7 @@ describe('GeminiService.generateLiveHints', () => {
     let system = '';
     faux.setResponses([
       (context) => {
-        system = context.systemPrompt ?? '';
+        system = systemPromptOf(context);
         return pi.fauxAssistantMessage(
           '{"hints":[{"kind":"term","title":"RPO","text":"RPO: 15 minutes for orders","topic":"Recovery","update":"C1","sourceRefs":["S1"],"basis":["transcript"]}],"keep":[]}',
         );
@@ -87,7 +108,7 @@ describe('GeminiService.generateLiveHints', () => {
     let seen: { tools?: unknown; system?: string; model?: string } = {};
     faux.setResponses([
       (context, _options, _state, model) => {
-        seen = { tools: context.tools, system: context.systemPrompt, model: model.id };
+        seen = { tools: toolsOf(context), system: systemPromptOf(context), model: model.id };
         return pi.fauxAssistantMessage(
           '{"hints":[{"kind":"term","text":"RPO: recovery point objective","sourceRefs":["S1"],"basis":["transcript","model-knowledge"]}]}',
         );
