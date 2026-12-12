@@ -10,6 +10,7 @@ import {
   DEFAULT_GEMINI_THINKING_LEVEL,
   DEFAULT_OPENAI_TRANSCRIPTION_MODEL,
   type GeminiThinkingLevel,
+  geminiClientOptions,
 } from './aiProvider';
 import { mimeTypeForExtension } from './audioFormats';
 import { ChatGPTInferenceError } from './chatgptResponses';
@@ -729,7 +730,7 @@ const QUALITY_RETRY_TRANSCRIPT_PROMPT = `Transcribe the speech in this audio exa
 - If there is no clearly intelligible speech, return exactly ${NO_SPEECH_SENTINEL}.
 - Return only the transcript text.`;
 
-const GEMINI_QUALITY_JUDGE_MODEL = 'gemini-2.5-flash-lite';
+const GEMINI_QUALITY_JUDGE_MODEL = 'gemini-3.5-flash-lite';
 
 const QUALITY_JUDGE_PROMPT = `You are a conservative judge of ASR repetition-loop artifacts. You receive exactly one transcription segment and must return strict JSON with this shape:
 {"looped": boolean, "reason": string}
@@ -1013,9 +1014,10 @@ export class GeminiService {
     if (this.provider === 'gemini' && !options.apiKey && !this.transcriptionOnly) {
       throw new Error('Gemini API key is required for the Gemini provider.');
     }
-    if (needsGemini && options.apiKey) {
+    const geminiApiKey = options.apiKey;
+    if (needsGemini && geminiApiKey) {
       this.ai = loadGoogleGenAi().then(
-        ({ GoogleGenAI }) => new GoogleGenAI({ apiKey: options.apiKey }),
+        ({ GoogleGenAI }) => new GoogleGenAI(geminiClientOptions(geminiApiKey)),
       );
       // Nobody awaits this.ai until the first API call; without a handler a
       // module-load failure (packaging bug) would crash the process as an

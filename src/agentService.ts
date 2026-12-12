@@ -162,10 +162,9 @@ export function coerceConfigValue(
   return { ok: false, error: `key is not settable via agent: ${key}` };
 }
 
-// Pi-ai validates tool arguments against TypeBox schemas. We build them lazily
-// because TypeBox lives inside the ESM-only pi-ai package; resolving the
-// schemas in module scope would fire a synchronous require() before pi-ai is
-// loaded.
+// Pi-ai validates tool arguments against these JSON Schemas, built with
+// TypeBox. We build them lazily because TypeBox is ESM-only; resolving the
+// schemas in module scope would fire a synchronous require().
 async function buildTools(scope: AgentScope, hasConfirm: boolean): Promise<Tool[]> {
   const Type = await getTypeBox();
   const tools: Tool[] = [];

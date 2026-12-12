@@ -590,7 +590,7 @@ describe('LiveSessionService', () => {
     await service.stop(session.sessionId);
 
     assert.equal(usage.length, 1);
-    assert.equal(usage[0].modelId, 'gemini-3.5-live-translate-preview');
+    assert.equal(usage[0].modelId, 'gemini-4-live-translate');
     assert.equal(usage[0].kind, 'realtime');
     assert.equal(usage[0].usage.audioSeconds, 60);
   });

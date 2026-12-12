@@ -1170,7 +1170,7 @@ describe('GeminiService transcript quality judge', () => {
 
     assert.deepEqual(verdict, { flagged: true, reason: 'repeated line loop' });
     assert.ok(request);
-    assert.equal(request.model, 'gemini-2.5-flash-lite');
+    assert.equal(request.model, 'gemini-3.5-flash-lite');
     assert.match(
       request.config.systemInstruction ?? '',
       /conservative judge of ASR repetition-loop artifacts/,
@@ -1255,7 +1255,7 @@ describe('GeminiService transcript quality judge', () => {
 
     assert.equal(cleaned, '참가자1: 실제 발화입니다.');
     assert.ok(request);
-    assert.equal(request.model, 'gemini-2.5-flash-lite');
+    assert.equal(request.model, 'gemini-3.5-flash-lite');
     assert.match(
       request.config.systemInstruction ?? '',
       /Return the SAME transcript with only the loop artifacts removed/,

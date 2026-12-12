@@ -172,7 +172,8 @@ test('GeminiLiveSession retries when a reconnect attempt closes before setup com
   const captures: ConnectCapture[] = [];
   let calls = 0;
   // Reconnect attempt #1 opens but the socket drops before setupComplete, so
-  // its connect promise never settles (@google/genai 2.16 semantics). The
+  // its connect promise never settles (@google/genai 2.16 semantics; 3.x
+  // rejects, which the same onclose path covers). The
   // attempt must fail via onclose and the loop must retry -- not treat the
   // half-open socket as a live connection.
   const connect = (async (params: unknown) => {
@@ -232,7 +233,7 @@ test('GeminiLiveSession fails create() when the socket closes after open but bef
   const captures: ConnectCapture[] = [];
   let calls = 0;
   // @google/genai 2.16 resolves connect() only after setupComplete and never
-  // settles it when the socket dies in between. create() must fail fast via
+  // settles it when the socket dies in between (3.x rejects instead). create() must fail fast via
   // the onclose (not the 15s connect timeout) and must not start a background
   // reconnect on the instance the caller is about to discard.
   const connect = (async (params: unknown) => {

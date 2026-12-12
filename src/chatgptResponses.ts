@@ -242,7 +242,7 @@ const SIGN_IN_AGAIN =
   'Your ChatGPT sign-in is no longer valid. Sign in with ChatGPT again (Settings, or `listener chatgpt login`).';
 
 /** Map a pi-ai error message from the ChatGPT route onto an actionable error. */
-// pi-ai formats HTTP failures as `OpenAI API error (403): <body>` or
+// pi-ai formats HTTP failures as `<provider> API error (403): <body>` or
 // `403: <body>`. The body is the provider's error JSON (never the request).
 function httpStatusOf(rawMessage: string): number | undefined {
   const match = rawMessage.match(/\((\d{3})\):|^(\d{3}):/);

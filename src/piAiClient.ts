@@ -402,9 +402,15 @@ export async function completeSimple(
   );
 }
 
-export async function getTypeBox(): Promise<PiAiModule['Type']> {
-  const { pi } = await loadRuntime();
-  return pi.Type;
+// pi-ai stopped re-exporting TypeBox in 1.5 (tool parameters are plain JSON
+// Schema), so the builders come from `typebox` itself, also ESM-only.
+type TypeBoxModule = typeof import('typebox');
+
+let typeBoxPromise: Promise<TypeBoxModule['Type']> | undefined;
+
+export function getTypeBox(): Promise<TypeBoxModule['Type']> {
+  typeBoxPromise ??= importEsm<TypeBoxModule>('typebox').then((typebox) => typebox.Type);
+  return typeBoxPromise;
 }
 
 // Reduce a pi-ai assistant message to its concatenated text content.

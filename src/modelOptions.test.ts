@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { before, describe, it } from 'node:test';
 import * as path from 'node:path';
 import * as vm from 'node:vm';
+import { getModel } from './piAiClient';
 import { MODEL_PRICING } from './services/usageTracker';
 
 // Bundle the actual renderer module with the project's compiler.
@@ -34,6 +35,30 @@ describe('renderer model options', () => {
       assert.ok(MODEL_PRICING[model], `${model} has no MODEL_PRICING entry`);
     }
     assert.ok(MODEL_PRICING[options.BACKEND_DEFAULTS.openaiTranscriptionModel]);
+  });
+
+  it('curates only Gemini models that usage can price', () => {
+    for (const field of ['geminiModel', 'geminiFlashModel']) {
+      for (const model of [...options.CURATED_MODELS[field], options.BACKEND_DEFAULTS[field]]) {
+        assert.ok(MODEL_PRICING[model], `${model} has no MODEL_PRICING entry`);
+      }
+    }
+  });
+
+  it('curates only summary models the bundled pi-ai catalog knows', async () => {
+    // Summary calls go through pi-ai, which falls back to the default for an
+    // id missing from its bundled catalog, so a curated choice must resolve
+    // to itself or picking it would silently run another model.
+    for (const model of options.CURATED_MODELS.geminiModel) {
+      assert.equal((await getModel('gemini', model)).id, model);
+    }
+  });
+
+  it('keeps a saved retired Gemini model as a custom model', () => {
+    assert.deepEqual(
+      { ...options.chooseInitial('geminiModel', 'gemini-2.5-pro') },
+      { kind: 'custom', value: 'gemini-2.5-pro' },
+    );
   });
 
   it('keeps a saved gpt-transcribe selection as a custom model', () => {

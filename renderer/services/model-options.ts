@@ -8,8 +8,11 @@ export type ModelField = 'geminiModel' | 'geminiFlashModel' | 'openaiTranscripti
 export const CUSTOM_MODEL_SENTINEL = '__custom__';
 
 export const CURATED_MODELS: Record<ModelField, readonly string[]> = {
-  geminiModel: ['gemini-3.6-flash', 'gemini-3.5-flash', 'gemini-2.5-pro', 'gemini-2.5-flash'],
-  geminiFlashModel: ['gemini-2.5-flash', 'gemini-3.5-flash'],
+  // Only ids Google still serves under their own name. Retired ids (2.5 Flash,
+  // 2.5 Pro, 3.5 Flash) route server-side to a successor; a saved one keeps
+  // working and shows as Custom.
+  geminiModel: ['gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3.5-flash-lite'],
+  geminiFlashModel: ['gemini-3.5-flash-lite', 'gemini-3.6-flash'],
   // Diarize first: it is the only one that labels speakers. The others accept
   // a Known Words prompt instead. Only models with a MODEL_PRICING entry
   // (src/services/usageTracker.ts) are curated, so usage never records them
@@ -27,8 +30,8 @@ export const CURATED_MODELS: Record<ModelField, readonly string[]> = {
 // dropdown entry so the user can see what gets used when no override is set,
 // and so Reset to Default has a stable visible target.
 export const BACKEND_DEFAULTS: Record<ModelField, string> = {
-  geminiModel: 'gemini-3.6-flash',
-  geminiFlashModel: 'gemini-2.5-flash',
+  geminiModel: 'gemini-3.8-flash',
+  geminiFlashModel: 'gemini-3.5-flash-lite',
   openaiTranscriptionModel: 'gpt-4o-transcribe-diarize',
 } as const;
 
@@ -40,7 +43,7 @@ export type SelectChoice = { kind: 'curated'; value: string } | { kind: 'custom'
 //
 // `getAllConfig()` resolves empty -> backend default before sending to the
 // renderer, so a freshly-installed user whose `geminiModel` is unset arrives
-// here with `saved === 'gemini-3.6-flash'`. Treating that as "no override"
+// here with `saved === 'gemini-3.8-flash'`. Treating that as "no override"
 // keeps the Default entry visible instead of snapping to the curated entry
 // of the same name. The two are functionally identical anyway -- if the
 // user picks the curated entry explicitly, the backend resolves to the same

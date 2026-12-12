@@ -29,8 +29,15 @@ export type BatchSttProvider = 'gemini' | 'openai' | 'soniox';
 
 export const DEFAULT_TRANSCRIPTION_PROVIDER: TranscriptionProvider = 'auto';
 
-export const DEFAULT_GEMINI_MODEL = 'gemini-3.6-flash';
-export const DEFAULT_GEMINI_FLASH_MODEL = 'gemini-2.5-flash';
+export const DEFAULT_GEMINI_MODEL = 'gemini-3.8-flash';
+
+// Constructor options for every direct `@google/genai` client. 3.x defaults to
+// the `v1` API, which has no Live endpoint; keep the `v1beta` surface (Live,
+// files API, preview models) that transcription and live captions use.
+export function geminiClientOptions(apiKey: string): { apiKey: string; apiVersion: 'v1beta' } {
+  return { apiKey, apiVersion: 'v1beta' };
+}
+export const DEFAULT_GEMINI_FLASH_MODEL = 'gemini-3.5-flash-lite';
 // Gemini 3.x replaces the older numeric `thinking_budget` knob with a coarse
 // level. We expose low/medium/high to users; the older Pro-only `minimal` and
 // internal `xhigh` are skipped because Google docs the GA range as
@@ -75,8 +82,8 @@ export const DEFAULT_LIVE_STT_PROVIDER: LiveSttProvider = 'auto';
 export const DEFAULT_OPENAI_LIVE_TRANSCRIPTION_MODEL = 'gpt-realtime-whisper';
 export const DEFAULT_OPENAI_LIVE_TRANSLATION_MODEL = 'gpt-realtime-translate';
 export const DEFAULT_OPENAI_REALTIME_SESSION_MODEL = 'gpt-realtime-2';
-export const DEFAULT_GEMINI_LIVE_TRANSCRIPTION_MODEL = 'gemini-3.1-flash-live-preview';
-export const DEFAULT_GEMINI_LIVE_TRANSLATION_MODEL = 'gemini-3.5-live-translate-preview';
+export const DEFAULT_GEMINI_LIVE_TRANSCRIPTION_MODEL = 'gemini-4-live';
+export const DEFAULT_GEMINI_LIVE_TRANSLATION_MODEL = 'gemini-4-live-translate';
 
 // Soniox model ids. Model churn is roughly annual and retired ids are silently
 // re-routed to the successor, so log the resolved id rather than assuming it.

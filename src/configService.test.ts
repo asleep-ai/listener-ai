@@ -912,7 +912,7 @@ describe('ConfigService: getAllConfig projection', () => {
     transcriptionProvider: 'soniox',
     geminiApiKey: 'env-gemini-key',
     geminiModel: 'custom-gemini',
-    geminiFlashModel: 'gemini-2.5-flash',
+    geminiFlashModel: 'gemini-3.5-flash-lite',
     geminiThinkingLevel: 'high',
     chatgptModel: undefined,
     chatgptPlanNoticeAcknowledged: false,

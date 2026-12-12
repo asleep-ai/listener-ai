@@ -51,10 +51,15 @@ export interface ModelPricing {
 export const MODEL_PRICING: Record<string, ModelPricing> = {
   // Gemini transcription: @google/genai SDK direct call. Audio-token rates can
   // override text rates when kind is 'transcription'.
-  // Standard rates; Google lists an introductory $0.75/$3.75 for 3.6 Flash
-  // through 2026-12-31. 3.5 Flash stays for older usage rows and overrides.
+  // Standard rates; Google lists an introductory $0.75/$3.75 for 3.8 and 3.6
+  // Flash through 2026-12-31. 3.6 Flash was the summary default before 3.8;
+  // 3.5 Flash stays for older usage rows and overrides.
+  'gemini-3.8-flash': { input: 1.5, output: 7.5 },
   'gemini-3.6-flash': { input: 1.5, output: 7.5 },
   'gemini-3.5-flash': { input: 1.5, output: 9.0 },
+  // Transcription default and quality judge. Audio input costs the same as text.
+  'gemini-3.5-flash-lite': { input: 0.3, audioInput: 0.3, output: 2.5 },
+  // Shut down 2026-12-01 (routed to 3.5 Flash Lite); kept for older usage rows.
   'gemini-2.5-flash': { input: 0.3, audioInput: 1.0, output: 2.5 },
   // OpenAI STT (raw fetch to /v1/audio/transcriptions). Billed per audio
   // minute, prorated to the second.
@@ -66,9 +71,14 @@ export const MODEL_PRICING: Record<string, ModelPricing> = {
   'gpt-realtime-whisper': { audioPerMinute: 0.017 },
   'gpt-realtime-translate': { audioPerMinute: 0.034 },
   // Gemini Live effective per-minute pricing from Google's audio-token rates.
-  // 3.1 Flash Live transcription uses input audio only. 3.5 Live Translate
-  // uses the documented combined input+output effective price.
+  // 4 Live transcription uses input audio only ($3.00/M audio tokens at 25
+  // tokens/s); 3.1 Flash Live had the same price and stays for older rows.
+  // 4 Live Translate uses the documented combined input+output effective price
+  // ($0.0053 + $0.0315/min); 3.5 Live Translate had the same price and stays
+  // for older rows.
+  'gemini-4-live': { audioPerMinute: 0.005 },
   'gemini-3.1-flash-live-preview': { audioPerMinute: 0.005 },
+  'gemini-4-live-translate': { audioPerMinute: 0.0368 },
   'gemini-3.5-live-translate-preview': { audioPerMinute: 0.0368 },
   // Soniox bills by audio duration: $0.12/hr realtime, $0.10/hr async.
   // v5 stays for usage rows recorded before the v6 switch.
