@@ -29,7 +29,7 @@ export type BatchSttProvider = 'gemini' | 'openai' | 'soniox';
 
 export const DEFAULT_TRANSCRIPTION_PROVIDER: TranscriptionProvider = 'auto';
 
-export const DEFAULT_GEMINI_MODEL = 'gemini-3.8-flash';
+export const DEFAULT_GEMINI_MODEL = 'gemini-4-hydrogen';
 
 // Constructor options for every direct `@google/genai` client. 3.x defaults to
 // the `v1` API, which has no Live endpoint; keep the `v1beta` surface (Live,
