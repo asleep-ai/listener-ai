@@ -1,17 +1,75 @@
-/*
- * Landing layout on top of Astryx (reset, components, neutral theme).
- *
- * Colors, radii, spacing, shadows, focus and type come from Astryx tokens.
- * This file only adds page layout, the Listener brand mark, the illustrative
- * meeting example and the native download, FAQ and video elements, which
- * have no Astryx component in a static page. Selectors target this page's own
- * classes so they never override Astryx component styles.
- */
-
+/* Coinbase-inspired overrides for the static Astryx page. */
 :root {
-  /* Listener's brand color, used for the logo mark only. */
-  --listener-brand: #6550ad;
-  --shell-width: min(1160px, calc(100% - 96px));
+  --listener-brand: #0052ff;
+  --shell-width: min(1200px, calc(100% - 96px));
+}
+
+[data-astryx-theme="neutral"] {
+  --color-background-body: #fff;
+  --color-background-surface: #fff;
+  --color-background-muted: #f7f7f7;
+  --color-text-primary: #0a0b0d;
+  --color-text-secondary: #5b616e;
+  --color-border: #dee1e6;
+  --color-border-emphasized: #dee1e6;
+  --radius-container: 24px;
+  --radius-page: 24px;
+  --radius-element: 16px;
+  --font-family-body: -apple-system, system-ui, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+}
+
+.astryx-button {
+  min-height: 44px;
+  padding: 12px 20px;
+  border: 0;
+  border-radius: 100px;
+  background: var(--listener-brand);
+  color: white;
+}
+.astryx-button:hover,
+.astryx-button:active {
+  background: #003ecc;
+}
+.astryx-button:focus-visible {
+  outline: 3px solid var(--color-text-primary);
+  outline-offset: 4px;
+}
+.hero-band {
+  background: #0a0b0d;
+  --color-text-primary: #fff;
+  --color-text-secondary: #b8bfcc;
+  --color-background-muted: #16181c;
+  --color-background-surface: #0a0b0d;
+  --color-border: #353942;
+  --color-border-emphasized: #454b56;
+  color: white;
+}
+.hero-title,
+.section-title {
+  font-weight: 400;
+  line-height: 1.24;
+  letter-spacing: -0.025em;
+  font-family: var(--font-family-body);
+}
+.hero-title {
+  font-size: clamp(40px, 5.4vw, 80px);
+}
+.section-title {
+  font-size: clamp(32px, 4vw, 52px);
+}
+.hero-actions [data-variant="secondary"] {
+  background: #282b31;
+}
+.hero-actions [data-variant="secondary"]:hover {
+  background: #353942;
+}
+.waveform {
+  display: block;
+  width: 100%;
+  stroke: #578bff;
+  stroke-width: 5;
+  stroke-linecap: round;
+  margin-bottom: var(--spacing-6);
 }
 
 body {
@@ -50,12 +108,12 @@ body {
   display: flex;
   align-items: center;
   gap: var(--spacing-8);
-  min-height: 96px;
+  min-height: 80px;
 }
 .brand {
   display: inline-flex;
   align-items: center;
-  gap: var(--spacing-2);
+  gap: 0;
   font-size: 1.4rem;
   font-weight: var(--font-weight-bold);
   letter-spacing: -0.04em;
@@ -67,6 +125,7 @@ body {
   font-size: 1.1rem;
 }
 .brand-mark {
+  margin-right: 8px;
   display: inline-grid;
   place-items: center;
   width: 32px;
@@ -92,7 +151,7 @@ body {
   grid-template-columns: 1fr 1.03fr;
   gap: var(--spacing-12);
   align-items: center;
-  padding-block: var(--spacing-12) 112px;
+  padding-block: 96px;
 }
 .intro {
   margin-bottom: var(--spacing-4);
@@ -117,7 +176,6 @@ body {
   background: var(--color-background-muted);
   border: 1px solid var(--color-border-emphasized);
   border-radius: var(--radius-page);
-  transform: rotate(1deg);
 }
 .conversation-top {
   display: flex;
@@ -154,8 +212,6 @@ body {
   background: var(--color-background-surface);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-container);
-  box-shadow: var(--shadow-low);
-  transform: rotate(-1deg);
 }
 .note-title {
   margin-bottom: var(--spacing-4);
@@ -278,8 +334,8 @@ body {
   width: 32px;
   height: 32px;
   border-radius: var(--radius-full);
-  background: var(--color-background-surface);
-  border: 1px solid var(--color-border-emphasized);
+  background: var(--listener-brand);
+  color: white;
   font-weight: var(--font-weight-semibold);
 }
 .feature-tag {
@@ -289,8 +345,8 @@ body {
 
 /* Ownership */
 .ownership-section {
-  padding-block: 90px;
-  background: var(--color-background-surface);
+  padding-block: 96px;
+  background: var(--color-background-muted);
 }
 .ownership-grid {
   display: grid;
@@ -363,8 +419,8 @@ body {
   gap: 100px;
   align-items: center;
   margin-bottom: 90px;
-  padding: 55px 60px;
-  background: var(--color-background-surface);
+  padding: 56px 60px;
+  background: var(--color-background-muted);
   border-radius: var(--radius-page);
 }
 .download-lead {
@@ -456,10 +512,6 @@ body {
   }
   .hero {
     padding-block: var(--spacing-6) 72px;
-  }
-  .conversation,
-  .note-example {
-    transform: none;
   }
   .section-heading {
     flex-direction: column;

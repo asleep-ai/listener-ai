@@ -88,6 +88,14 @@ function ConversationExample() {
           설명용 예시
         </Text>
       </div>
+      <svg className="waveform" viewBox="0 0 480 56" aria-hidden="true">
+        {[
+          8, 12, 24, 14, 32, 46, 28, 16, 8, 6, 12, 20, 38, 50, 30, 42, 22, 12, 6, 8, 14, 24, 12, 6, 10, 18, 34, 26, 48,
+          36, 16, 8, 6, 12, 24, 16, 30, 44, 22, 10, 6, 8, 18, 28, 14, 8, 6, 10,
+        ].map((height, index) => (
+          <path key={index} d={`M${5 + index * 10} ${28 - height / 2}v${height}`} />
+        ))}
+      </svg>
       <div className="transcript-example">
         {[
           ['참가자 1', '온보딩은 금요일까지 수정하면 어떨까요?'],
@@ -442,7 +450,9 @@ export function Page() {
       </a>
       <Header />
       <main id="main" tabIndex={-1}>
-        <Hero />
+        <div className="hero-band">
+          <Hero />
+        </div>
         <Demo />
         <Workflow />
         <Ownership />
