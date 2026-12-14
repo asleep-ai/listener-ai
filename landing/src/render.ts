@@ -5,7 +5,7 @@ import { Page } from './Page.js';
 import { OG_DESCRIPTION, PAGE_DESCRIPTION, PAGE_TITLE } from './site.js';
 
 const FAVICON =
-  "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%236550ad'/%3E%3Cpath d='M20 15v34h27v-8H28V15z' fill='white'/%3E%3C/svg%3E";
+  "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%230052ff'/%3E%3Cpath d='M20 15v34h27v-8H28V15z' fill='white'/%3E%3C/svg%3E";
 
 function escapeAttribute(value: string): string {
   return value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
@@ -23,7 +23,7 @@ export function renderDocument(): string {
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="description" content="${escapeAttribute(PAGE_DESCRIPTION)}" />
-    <meta name="theme-color" content="#f1f1f1" />
+    <meta name="theme-color" content="#ffffff" />
     <meta property="og:title" content="${escapeAttribute(PAGE_TITLE)}" />
     <meta property="og:description" content="${escapeAttribute(OG_DESCRIPTION)}" />
     <meta property="og:type" content="website" />
