@@ -181,7 +181,7 @@ importers:
     dependencies:
       '@earendil-works/pi-ai':
         specifier: 1.9.1
-        version: 1.9.1(@smithy/signature-v4@5.7.6)(google-auth-library@11.4.0(supports-color@7.2.0))(supports-color@7.2.0)(undici@7.29.0)(ws@8.23.2)(zod@4.4.3)
+        version: 1.9.1(@smithy/signature-v4@5.7.6)(google-auth-library@11.4.0(supports-color@7.2.0))(supports-color@7.2.0)(undici@7.30.5)(ws@8.23.2)(zod@4.4.3)
       '@google/genai':
         specifier: ^3.9.0
         version: 3.9.0(supports-color@7.2.0)
@@ -2428,12 +2428,12 @@ packages:
   undici-types@8.3.0:
     resolution: {integrity: sha512-j375ScV60dom+YkPFIfTLcOiPxkN/buHz5GobjLhixFuANaNs3C9l4GmrWqejgXWJ7BbJcFYpTEUkS1Ge8bpZQ==}
 
-  undici@6.28.0:
-    resolution: {integrity: sha512-LIY910g9TI13YS95lrMFrs8Rm/u/irgHeTWoKCoteeJ04CUJ92eEfj0rVn+7VKMPBpUPiUoBKfhNyLI23EE/KA==}
+  undici@6.29.2:
+    resolution: {integrity: sha512-C+UmjyhIX6k9Mtr3VtxoPU6FmxV44MSEX/y/TSJG67OkAAYdrCUyBf9V9WGGejinKm/x3vj9CYCTmF5NV0cq2w==}
     engines: {node: '>=18.17'}
 
-  undici@7.29.0:
-    resolution: {integrity: sha512-IDxfleLmmbSskfWSUATiN1nfn2rDuvnMOqb5CWR92iIfojA0Ud+ulOAAEQ57LPr9rWmsreUyf5lwyao+7GNNVw==}
+  undici@7.30.5:
+    resolution: {integrity: sha512-i3Q7zyqV+qOwVSWUtILr0mXTQt0oUevFobbyCKiQ2MZKgYufbel4+RtdTcfvFt89g0kIaLkTzuYsNZNrUNnwHA==}
     engines: {node: '>=20.18.1'}
 
   universalify@0.1.2:
@@ -2787,7 +2787,7 @@ snapshots:
 
   '@babel/runtime@7.29.7': {}
 
-  '@earendil-works/pi-ai@1.9.1(@smithy/signature-v4@5.7.6)(google-auth-library@11.4.0(supports-color@7.2.0))(supports-color@7.2.0)(undici@7.29.0)(ws@8.23.2)(zod@4.4.3)':
+  '@earendil-works/pi-ai@1.9.1(@smithy/signature-v4@5.7.6)(google-auth-library@11.4.0(supports-color@7.2.0))(supports-color@7.2.0)(undici@7.30.5)(ws@8.23.2)(zod@4.4.3)':
     dependencies:
       '@anthropic-ai/sdk': 0.129.0(zod@4.4.3)
       '@aws-sdk/client-bedrock-runtime': 3.1127.0
@@ -2798,7 +2798,7 @@ snapshots:
       '@smithy/node-http-handler': 4.12.1
       http-proxy-agent: 9.1.0(supports-color@7.2.0)
       https-proxy-agent: 9.1.0(supports-color@7.2.0)
-      openai: 7.59.0(@aws-sdk/credential-provider-node@3.972.82)(@smithy/signature-v4@5.7.6)(google-auth-library@11.4.0(supports-color@7.2.0))(undici@7.29.0)(ws@8.23.2)(zod@4.4.3)
+      openai: 7.59.0(@aws-sdk/credential-provider-node@3.972.82)(@smithy/signature-v4@5.7.6)(google-auth-library@11.4.0(supports-color@7.2.0))(undici@7.30.5)(ws@8.23.2)(zod@4.4.3)
       partial-json: 0.1.7
     transitivePeerDependencies:
       - '@modelcontextprotocol/sdk'
@@ -2859,7 +2859,7 @@ snapshots:
       semver: 7.8.5
       sumchecker: 3.0.1(supports-color@7.2.0)
     optionalDependencies:
-      undici: 7.29.0
+      undici: 7.30.5
     transitivePeerDependencies:
       - supports-color
 
@@ -4436,7 +4436,7 @@ snapshots:
       semver: 7.8.5
       tar: 7.5.22
       tinyglobby: 0.2.17
-      undici: 6.28.0
+      undici: 6.29.2
       which: 6.0.1
 
   node-int64@0.4.0: {}
@@ -4454,12 +4454,12 @@ snapshots:
     dependencies:
       wrappy: 1.0.2
 
-  openai@7.59.0(@aws-sdk/credential-provider-node@3.972.82)(@smithy/signature-v4@5.7.6)(google-auth-library@11.4.0(supports-color@7.2.0))(undici@7.29.0)(ws@8.23.2)(zod@4.4.3):
+  openai@7.59.0(@aws-sdk/credential-provider-node@3.972.82)(@smithy/signature-v4@5.7.6)(google-auth-library@11.4.0(supports-color@7.2.0))(undici@7.30.5)(ws@8.23.2)(zod@4.4.3):
     optionalDependencies:
       '@aws-sdk/credential-provider-node': 3.972.82
       '@smithy/signature-v4': 5.7.6
       google-auth-library: 11.4.0(supports-color@7.2.0)
-      undici: 7.29.0
+      undici: 7.30.5
       ws: 8.23.2
       zod: 4.4.3
 
@@ -4853,9 +4853,9 @@ snapshots:
 
   undici-types@8.3.0: {}
 
-  undici@6.28.0: {}
+  undici@6.29.2: {}
 
-  undici@7.29.0:
+  undici@7.30.5:
     optional: true
 
   universalify@0.1.2: {}
