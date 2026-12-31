@@ -1,0 +1,21 @@
+{
+  "build": {
+    "preview": {
+      "distribution": "internal",
+      "environment": "preview",
+      "extends": "base"
+    },
+    "production": {
+      "environment": "production",
+      "autoIncrement": true,
+      "extends": "base"
+    },
+    "base": {
+      "node": "24.22.1",
+      "pnpm": "12.21.0"
+    }
+  },
+  "cli": {
+    "appVersionSource": "remote"
+  }
+}
