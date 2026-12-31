@@ -11,7 +11,7 @@ import { Directory, File, FileMode, Paths } from 'expo-file-system';
 import { createSession, microphoneDenied } from './recorderSession.ts';
 import { durationFromM4a } from './recorderDuration.ts';
 
-function describeRecording(file: File) {
+function describeRecording(file: File, startedAt?: number) {
   let durationMs = 0;
   try {
     const handle = file.open(FileMode.ReadOnly);
@@ -26,7 +26,12 @@ function describeRecording(file: File) {
   } catch {
     // Preserve the row when a file is temporarily unreadable, e.g. while locked.
   }
-  const createdAt = file.creationTime ?? (file.modificationTime ?? Date.now()) - durationMs;
+  // Some Android file systems report modification time as birth time.
+  const createdAt =
+    startedAt ??
+    (Platform.OS === 'android' && file.modificationTime != null
+      ? file.modificationTime - durationMs
+      : (file.creationTime ?? (file.modificationTime ?? Date.now()) - durationMs));
   return { audioUri: file.uri, createdAt, durationMs };
 }
 
@@ -74,8 +79,8 @@ export function useRecorder(
         enable,
         disable: () =>
           setAudioModeAsync({ allowsRecording: false, allowsBackgroundRecording: false }),
-        save(uri) {
-          const { audioUri, durationMs, createdAt } = describeRecording(new File(uri));
+        save(uri, startedAt) {
+          const { audioUri, durationMs, createdAt } = describeRecording(new File(uri), startedAt);
           callbacks.current.onSaved(audioUri, durationMs, createdAt);
         },
         error: (message) => callbacks.current.onError(message),

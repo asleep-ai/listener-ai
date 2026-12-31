@@ -10,7 +10,7 @@ interface Recorder {
 interface Events {
   enable(): Promise<void>;
   disable(): Promise<void>;
-  save(uri: string): void;
+  save(uri: string, startedAt: number): void;
   error(message: string): void;
   changed(): void;
 }
@@ -27,6 +27,7 @@ export function createSession(recorder: Recorder, events: Events) {
   const state = { busy: false, recording: false, durationMs: 0, paused: false };
   let uri: string | null = null;
   let interrupted = false;
+  let startedAt = 0;
 
   async function release() {
     uri = null;
@@ -55,6 +56,7 @@ export function createSession(recorder: Recorder, events: Events) {
       prepared = true;
       uri = recorder.uri;
       if (!uri) throw new Error('Missing audio destination');
+      startedAt = Date.now();
       recorder.record();
       if (!recorder.isRecording) throw new Error('Microphone unavailable');
       state.recording = true;
@@ -84,7 +86,7 @@ export function createSession(recorder: Recorder, events: Events) {
   async function finalize() {
     try {
       if (!uri) throw new Error('Missing recording');
-      events.save(uri);
+      events.save(uri, startedAt);
       if (interrupted)
         events.error('Recording was interrupted. Check the saved audio before using it.');
     } catch {

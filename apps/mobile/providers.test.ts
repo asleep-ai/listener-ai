@@ -218,15 +218,29 @@ test('checkpoints successful ranges and resumes from a failed range, then retrie
   assert.equal(mock.mock.calls.length, 10);
 });
 
-test('a cached silent recording stays silent without an upload or summary', async (t) => {
-  const mock = t.mock.method(globalThis, 'fetch', async () => {
-    throw new Error('unexpected');
-  });
-  await assert.rejects(
-    analyze(recording, 'key', async () => file, { segments: [''], save: () => assert.fail() }),
-    /No intelligible speech/,
-  );
-  assert.equal(mock.mock.calls.length, 0);
+test('an explicit retry rechecks a fully silent checkpoint without automatically repeating a paid call', async (t) => {
+  const results = [
+    uploadSession(),
+    response('[NO_SPEECH]'),
+    new Response(),
+    uploadSession(),
+    response(meeting.transcript),
+    new Response(),
+    response(JSON.stringify(report)),
+  ];
+  const mock = t.mock.method(globalThis, 'fetch', async () => results.shift());
+  let saved: string[] = [];
+  const run = () =>
+    analyze(recording, 'key', async () => file, {
+      segments: saved,
+      save: (segments) => {
+        saved = segments;
+      },
+    });
+  await assert.rejects(run(), /No intelligible speech/);
+  assert.equal(mock.mock.calls.length, 3);
+  assert.deepEqual(await run(), meeting);
+  assert.equal(mock.mock.calls.length, 7);
 });
 
 test('refuses out-of-order cached segments before contacting Gemini', async (t) => {

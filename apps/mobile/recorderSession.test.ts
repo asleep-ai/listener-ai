@@ -4,6 +4,7 @@ import { createSession } from './recorderSession.ts';
 
 function fixture() {
   const saves: string[] = [];
+  const starts: number[] = [];
   const errors: string[] = [];
   const calls: string[] = [];
   const status = { durationMillis: 0, isRecording: false, canRecord: true };
@@ -32,11 +33,14 @@ function fixture() {
     disable: async () => {
       calls.push('disable');
     },
-    save: (uri) => saves.push(uri),
+    save: (uri, startedAt) => {
+      saves.push(uri);
+      starts.push(startedAt);
+    },
     error: (message) => errors.push(message),
     changed: () => {},
   });
-  return { native, session, saves, calls, errors, status };
+  return { native, session, saves, starts, calls, errors, status };
 }
 
 test('duplicate taps and a native stop event racing the Stop button save once', async () => {
@@ -61,7 +65,7 @@ test('recorder error closes the microphone before retaining partial audio', asyn
   assert.equal(status.isRecording, false);
 });
 
-test('notification stop hands off only the file and ignores stale events', async () => {
+test('notification stop hands off the original file and ignores stale events', async () => {
   const { native, session, saves, status } = fixture();
   await session.start();
   status.durationMillis = 1234;
@@ -116,4 +120,20 @@ test('failed stop with a still-running microphone permits another stop', async (
   assert.equal(session.state.recording, true);
   assert.equal(session.state.busy, false);
   assert.deepEqual(saves, []);
+});
+
+test('each recording keeps its start time across delayed notification stops', async (t) => {
+  const { session, starts, native } = fixture();
+  let now = 100;
+  t.mock.method(Date, 'now', () => now);
+  native.prepareToRecordAsync = async () => {
+    now += 500;
+  };
+  await session.start();
+  now = 3600000;
+  await session.finished({ url: native.uri, hasError: false });
+  await session.start();
+  now += 8000;
+  await session.stop();
+  assert.deepEqual(starts, [600, 3600500]);
 });

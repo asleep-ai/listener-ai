@@ -222,6 +222,9 @@ export async function analyze(
     segments.some((segment, i) => typeof segment !== 'string' || !segment.startsWith(headings[i]))
   )
     throw new Error('Saved transcription progress does not match this recording.');
+  // A new user-confirmed attempt may correct a false no-speech verdict.
+  // Preserve partial work and complete transcripts awaiting only a summary.
+  if (headings.every((heading, i) => segments[i] === heading)) segments.length = 0;
   if (segments.length < headings.length)
     await transcribeRemaining(
       await open(meeting.audioUri),
