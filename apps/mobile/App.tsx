@@ -9,11 +9,13 @@ import {
   ScrollView,
   Share,
   StatusBar,
-  StyleSheet,
+  useWindowDimensions,
+  type TextInputProps,
   Text,
   TextInput,
   View,
 } from 'react-native';
+import { colors, hasRoomForRecorder, styles as s } from './design';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
 import { formatReport, recording, search, type Meeting } from '../../packages/core/index.ts';
@@ -40,29 +42,54 @@ function clock(ms: number) {
     .map((n) => String(n).padStart(2, '0'))
     .join(':');
 }
+function Field({ search = false, ...props }: TextInputProps & { search?: boolean }) {
+  const [focused, setFocused] = useState(false);
+  return (
+    <TextInput
+      {...props}
+      placeholderTextColor={colors.muted}
+      selectionColor={colors.save}
+      onFocus={() => setFocused(true)}
+      onBlur={() => setFocused(false)}
+      style={[s.input, search && s.search, focused && s.fieldFocused]}
+    />
+  );
+}
+
 function Button({
   label,
   onPress,
   disabled = false,
-  primary = false,
+  variant = 'secondary',
 }: {
   label: string;
   onPress: () => void;
   disabled?: boolean;
-  primary?: boolean;
+  variant?: 'secondary' | 'quiet' | 'save' | 'record' | 'stop' | 'transcribe';
 }) {
+  const [focused, setFocused] = useState(false);
+  const filled = variant !== 'secondary' && variant !== 'quiet';
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityState={{ disabled }}
       disabled={disabled}
       onPress={onPress}
-      style={({ pressed }) => [s.button, primary && s.primary, (disabled || pressed) && s.dim]}
+      onFocus={() => setFocused(true)}
+      onBlur={() => setFocused(false)}
+      style={({ pressed }) => [
+        s.button,
+        s[variant],
+        disabled && variant !== 'quiet' && s.disabled,
+        pressed && s.pressed,
+        focused && s.focused,
+      ]}
     >
-      <Text style={[s.buttonText, primary && s.dark]}>{label}</Text>
+      <Text style={[s.buttonText, filled && s.inverse, disabled && s.disabledText]}>{label}</Text>
     </Pressable>
   );
 }
+
 function Awake() {
   useKeepAwake();
   return null;
@@ -105,6 +132,10 @@ function confirmAction(title: string, body: string, action: () => void) {
   ]);
 }
 function Library() {
+  const { width, height, fontScale } = useWindowDimensions();
+  const wide = hasRoomForRecorder(width, height, fontScale);
+  const balanceHeader = width / fontScale >= 350;
+  const [focusTarget, setFocusTarget] = useState<string>();
   const [local, setLocal] = useState<Meeting[]>([]);
   const [remote, setRemote] = useState<Meeting[]>([]);
   const [account, setAccount] = useState<Account>();
@@ -251,8 +282,24 @@ function Library() {
     );
   }
   const items = search(drive ? remote : local, query);
+  const recordControl = (
+    <View style={[s.recorder, wide && s.sidebar]}>
+      {wide && ready && (
+        <View style={s.status}>
+          <View style={[s.dot, s.idleDot]} />
+          <Text style={s.muted}>Ready to record</Text>
+        </View>
+      )}
+      <Button
+        variant="record"
+        disabled={blocked || !ready}
+        label="Start recording"
+        onPress={rec.start}
+      />
+    </View>
+  );
   const content = prefs ? (
-    <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={s.body}>
+    <ScrollView style={s.sheet} keyboardShouldPersistTaps="handled" contentContainerStyle={s.body}>
       <Text style={s.heading} accessibilityRole="header">
         Settings
       </Text>
@@ -261,14 +308,13 @@ function Library() {
       </Text>
       {fields.map((field) => (
         <View key={field} style={s.stack}>
-          <Text style={s.text}>{labels[field]}</Text>
-          <TextInput
+          <Text style={s.label}>{labels[field]}</Text>
+          <Field
             accessibilityLabel={labels[field]}
             secureTextEntry={field !== 'database'}
             autoCapitalize="none"
             autoCorrect={false}
             editable={!busy}
-            style={s.input}
             value={values[field]}
             onChangeText={(text) => setValues((v) => ({ ...v, [field]: text }))}
           />
@@ -276,7 +322,7 @@ function Library() {
       ))}
       <Button
         disabled={blocked}
-        primary
+        variant="save"
         label="Save settings"
         onPress={() =>
           void run('Saving settings', async () => {
@@ -287,11 +333,13 @@ function Library() {
       />
     </ScrollView>
   ) : note ? (
-    <ScrollView contentContainerStyle={s.body}>
-      <Text style={s.muted}>{new Date(note.transcribedAt).toLocaleString()}</Text>
-      <Text accessibilityRole="header" style={s.heading}>
-        {note.title}
-      </Text>
+    <ScrollView style={[s.sheet, s.report]} contentContainerStyle={s.body}>
+      <View style={s.reportHeader}>
+        <Text style={s.meta}>{new Date(note.transcribedAt).toLocaleString()}</Text>
+        <Text accessibilityRole="header" style={s.heading}>
+          {note.title}
+        </Text>
+      </View>
       {note.origin === 'mobile' && !note.durationMs ? (
         <Text style={s.warning}>
           Incomplete recording. The original file has been kept. Check playback before using it.
@@ -319,7 +367,7 @@ function Library() {
       {note.origin === 'mobile' && !note.transcript && !!note.durationMs ? (
         <Button
           disabled={blocked || !!processing}
-          primary
+          variant="transcribe"
           label={processing === note.id ? 'Transcribing…' : 'Transcribe and summarize'}
           onPress={() =>
             confirmAction(
@@ -408,81 +456,96 @@ function Library() {
       ) : null}
     </ScrollView>
   ) : rec.recording || rec.busy ? (
-    <View style={s.center}>
-      <Text style={s.warning} accessibilityLiveRegion="polite">
-        {rec.paused ? 'Interrupted' : rec.busy ? 'Please wait' : 'Recording'}
-      </Text>
-      <Text style={s.timer}>{clock(rec.durationMs)}</Text>
-      <Button primary label="Stop and save" disabled={rec.busy} onPress={rec.stop} />
-    </View>
-  ) : (
-    <>
-      <View style={s.stack}>
-        <Text accessibilityRole="header" style={s.heading}>
-          Meetings
-        </Text>
-        <View style={s.row}>
-          {['On device', 'Google Drive'].map((name, i) => (
-            <Pressable
-              key={name}
-              accessibilityRole="tab"
-              accessibilityState={{ selected: drive === !!i }}
-              disabled={blocked}
-              onPress={() => {
-                setDrive(!!i);
-                setQuery('');
-              }}
-              style={s.tab}
-            >
-              <Text style={drive === !!i ? s.accent : s.muted}>{name}</Text>
-            </Pressable>
-          ))}
+    <ScrollView contentContainerStyle={s.center}>
+      <View style={s.activeRecorder}>
+        <View style={s.status}>
+          <View style={[s.dot, rec.recording && !rec.paused ? s.activeDot : s.idleDot]} />
+          <Text style={s.liveText} accessibilityLiveRegion="polite">
+            {rec.paused ? 'Interrupted' : rec.busy ? 'Please wait' : 'Recording'}
+          </Text>
         </View>
-        {drive ? (
-          <>
-            <Text style={s.muted}>
-              {account?.email ?? 'Drive requires Google app registration for this build.'}
-            </Text>
-            <View style={s.row}>
-              <Button
-                disabled={blocked}
-                label={account ? 'Sync now' : 'Connect Google Drive'}
-                onPress={() => sync()}
-              />
-              {account ? (
-                <Button
-                  label="Sign out"
-                  disabled={blocked}
-                  onPress={() =>
-                    void run('Signing out', async () => {
-                      await disconnect();
-                      setAccount(undefined);
-                      setRemote([]);
-                      setQuery('');
-                    })
-                  }
-                />
-              ) : null}
-            </View>
-          </>
-        ) : null}
-        <TextInput
-          style={s.input}
-          accessibilityLabel="Search meetings"
-          placeholder="Search meetings and transcripts"
-          placeholderTextColor="#a4b0bc"
-          value={query}
-          onChangeText={setQuery}
-          clearButtonMode="while-editing"
-        />
+        <Text style={s.timer}>{clock(rec.durationMs)}</Text>
+        <Button variant="stop" label="Stop and save" disabled={rec.busy} onPress={rec.stop} />
       </View>
+    </ScrollView>
+  ) : (
+    <View style={[s.layout, wide && !drive && s.columns]}>
+      {wide && !drive && recordControl}
       <FlatList
+        style={s.library}
         data={items}
         keyExtractor={(item) => item.id}
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={s.list}
+        ListHeaderComponent={
+          <View style={s.listHeader}>
+            <Text accessibilityRole="header" style={s.heading}>
+              Meetings
+            </Text>
+            <View style={s.tabs}>
+              {['On device', 'Google Drive'].map((name, i) => (
+                <Pressable
+                  key={name}
+                  accessibilityRole="tab"
+                  accessibilityState={{ selected: drive === !!i, disabled: blocked }}
+                  disabled={blocked}
+                  onPress={() => {
+                    setDrive(!!i);
+                    setQuery('');
+                  }}
+                  onFocus={() => setFocusTarget(name)}
+                  onBlur={() => setFocusTarget(undefined)}
+                  style={({ pressed }) => [
+                    s.tab,
+                    drive === !!i && s.selected,
+                    pressed && s.pressed,
+                    focusTarget === name && s.focused,
+                  ]}
+                >
+                  <Text style={[s.tabText, drive === !!i && s.selectedText]}>{name}</Text>
+                </Pressable>
+              ))}
+            </View>
+            {drive ? (
+              <>
+                <Text style={s.muted}>
+                  {account?.email ?? 'Drive requires Google app registration for this build.'}
+                </Text>
+                <View style={s.row}>
+                  <Button
+                    disabled={blocked}
+                    label={account ? 'Sync now' : 'Connect Google Drive'}
+                    onPress={() => sync()}
+                  />
+                  {account ? (
+                    <Button
+                      label="Sign out"
+                      disabled={blocked}
+                      onPress={() =>
+                        void run('Signing out', async () => {
+                          await disconnect();
+                          setAccount(undefined);
+                          setRemote([]);
+                          setQuery('');
+                        })
+                      }
+                    />
+                  ) : null}
+                </View>
+              </>
+            ) : null}
+            <Field
+              search
+              accessibilityLabel="Search meetings"
+              placeholder="Search meetings and transcripts"
+              value={query}
+              onChangeText={setQuery}
+              clearButtonMode="while-editing"
+            />
+          </View>
+        }
         ListEmptyComponent={
-          <Text style={s.muted}>
+          <Text style={s.empty}>
             {query
               ? 'No matching meetings.'
               : drive
@@ -496,38 +559,77 @@ function Library() {
           <Pressable
             accessibilityRole="button"
             disabled={blocked}
-            style={({ pressed }) => [s.card, pressed && s.dim]}
-            onPress={() => setNote(item)}
+            onFocus={() => setFocusTarget(item.id)}
+            onBlur={() => setFocusTarget(undefined)}
+            style={({ pressed }) => [
+              s.item,
+              pressed && s.itemPressed,
+              focusTarget === item.id && s.focused,
+            ]}
+            onPress={() => {
+              setFocusTarget(undefined);
+              setNote(item);
+            }}
           >
-            <Text style={s.muted}>
-              {new Date(item.transcribedAt).toLocaleString()}{' '}
-              {item.durationMs ? ' · ' + clock(item.durationMs) : ''}
-            </Text>
-            <Text style={s.sub} numberOfLines={2}>
-              {item.title}
-            </Text>
-            <Text style={s.muted} numberOfLines={2}>
-              {item.summary || 'Audio only'}
+            <View
+              style={[
+                s.dot,
+                item.transcript.length > 0 && s.completeDot,
+                item.origin === 'mobile' && processing === item.id && s.busyDot,
+              ]}
+            />
+            <View style={s.itemContent}>
+              <Text style={s.itemTitle} numberOfLines={2}>
+                {item.title}
+              </Text>
+              <Text style={s.meta}>
+                {new Date(item.transcribedAt).toLocaleString()}{' '}
+                {item.durationMs ? ' · ' + clock(item.durationMs) : ''}
+              </Text>
+              <Text style={s.muted} numberOfLines={2}>
+                {item.origin === 'mobile' && processing === item.id
+                  ? 'Transcribing…'
+                  : item.summary || 'Audio only'}
+              </Text>
+            </View>
+            <Text
+              accessible={false}
+              accessibilityElementsHidden
+              importantForAccessibility="no"
+              style={s.chevron}
+            >
+              ›
             </Text>
           </Pressable>
         )}
       />
-      {!drive ? (
-        <Button primary disabled={blocked || !ready} label="Start recording" onPress={rec.start} />
-      ) : null}
-    </>
+      {!wide && !drive && recordControl}
+    </View>
   );
   return (
-    <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={s.page}>
+    <KeyboardAvoidingView
+      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      style={[s.page, wide && s.widePage]}
+    >
       <View style={s.top}>
+        {!prefs && !note && balanceHeader && <View style={s.balanced} />}
         {prefs || note ? (
-          <Button label={prefs ? 'Cancel' : 'Back'} disabled={blocked} onPress={back} />
+          <Button
+            variant="quiet"
+            label={prefs ? 'Cancel' : 'Back'}
+            disabled={blocked}
+            onPress={back}
+          />
         ) : (
           <Text style={s.brand}>Listener.AI</Text>
         )}
-        {!prefs && !rec.recording ? (
-          <Button label="Settings" disabled={blocked} onPress={settings} />
-        ) : null}
+        {!prefs && (
+          <View style={balanceHeader && s.balanced}>
+            {!rec.recording && (
+              <Button variant="quiet" label="Settings" disabled={blocked} onPress={settings} />
+            )}
+          </View>
+        )}
       </View>
       {processing ? (
         <>
@@ -549,66 +651,10 @@ function Library() {
 export default function App() {
   return (
     <SafeAreaProvider>
-      <StatusBar barStyle="light-content" />
+      <StatusBar barStyle="dark-content" />
       <SafeAreaView style={s.safe}>
         <Library />
       </SafeAreaView>
     </SafeAreaProvider>
   );
 }
-const s = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: '#101922' },
-  page: {
-    flex: 1,
-    width: '100%',
-    maxWidth: 760,
-    alignSelf: 'center',
-    paddingHorizontal: 20,
-    paddingBottom: 14,
-    gap: 12,
-  },
-  top: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    flexWrap: 'wrap',
-    gap: 8,
-    paddingTop: 8,
-  },
-  body: { gap: 18, paddingBottom: 36 },
-  list: { gap: 12, paddingVertical: 12 },
-  stack: { gap: 8 },
-  row: { flexDirection: 'row', alignItems: 'center', gap: 10, flexWrap: 'wrap' },
-  center: { flex: 1, justifyContent: 'center', alignItems: 'center', gap: 28 },
-  brand: { fontWeight: '800', fontSize: 19, color: '#89e3cc', letterSpacing: -0.6 },
-  heading: { fontSize: 32, fontWeight: '700', letterSpacing: -1, color: '#fafafa' },
-  text: { color: '#eff4fa', fontSize: 17, lineHeight: 26 },
-  muted: { color: '#b2bfcd', fontSize: 15, lineHeight: 22 },
-  warning: { fontSize: 18, color: '#ffc19c' },
-  timer: { fontVariant: ['tabular-nums'], fontSize: 44, fontWeight: '600', color: 'white' },
-  sub: { fontSize: 20, fontWeight: '600', color: '#fff' },
-  accent: { color: '#89e3cc', fontSize: 16, fontWeight: '700' },
-  input: {
-    backgroundColor: '#1e2b39',
-    borderRadius: 14,
-    padding: 14,
-    minHeight: 52,
-    color: 'white',
-    fontSize: 16,
-  },
-  card: { backgroundColor: '#1a2734', borderRadius: 18, padding: 18, gap: 8 },
-  tab: { minHeight: 48, justifyContent: 'center', paddingRight: 16 },
-  button: {
-    borderRadius: 16,
-    backgroundColor: '#273947',
-    paddingHorizontal: 16,
-    paddingVertical: 14,
-    minHeight: 48,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  buttonText: { fontSize: 16, color: '#f1f6fb', fontWeight: '600' },
-  primary: { backgroundColor: '#89e3cc' },
-  dark: { color: '#102132', fontWeight: '800' },
-  dim: { opacity: 0.55 },
-});
