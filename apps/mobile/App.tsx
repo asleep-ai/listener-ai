@@ -45,14 +45,17 @@ function clock(ms: number) {
 function Field({ search = false, ...props }: TextInputProps & { search?: boolean }) {
   const [focused, setFocused] = useState(false);
   return (
-    <TextInput
-      {...props}
-      placeholderTextColor={colors.muted}
-      selectionColor={colors.save}
-      onFocus={() => setFocused(true)}
-      onBlur={() => setFocused(false)}
-      style={[s.input, search && s.search, focused && s.fieldFocused]}
-    />
+    <View style={[s.field, search && s.search, focused && s.fieldFocused]}>
+      <TextInput
+        {...props}
+        underlineColorAndroid="transparent"
+        placeholderTextColor={colors.muted}
+        selectionColor={colors.save}
+        onFocus={() => setFocused(true)}
+        onBlur={() => setFocused(false)}
+        style={[s.input, search && s.searchInput]}
+      />
+    </View>
   );
 }
 
@@ -80,6 +83,8 @@ function Button({
       style={({ pressed }) => [
         s.button,
         s[variant],
+        !disabled && variant === 'record' && s.recordDecoration,
+        !disabled && variant === 'stop' && s.stopDecoration,
         disabled && variant !== 'quiet' && s.disabled,
         pressed && s.pressed,
         focused && s.focused,

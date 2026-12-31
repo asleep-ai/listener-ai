@@ -144,18 +144,21 @@ export const styles = {
   selected: { backgroundColor: c.panel, boxShadow: '0 1px 2px rgba(15,23,42,0.12)' },
   tabText: { fontSize: 15, fontWeight: '500', color: c.muted, textAlign: 'center' },
   selectedText: { fontWeight: '700', color: c.ink },
-  input: {
+  field: {
     backgroundColor: c.panel,
     borderRadius: 8,
     borderColor: c.line,
     borderWidth: 1,
+  },
+  input: {
     paddingHorizontal: 12,
     paddingVertical: 10,
     minHeight: touchTarget,
     color: c.ink,
     fontSize: 16,
   },
-  search: { backgroundColor: c.field, paddingHorizontal: 14 },
+  search: { backgroundColor: c.field },
+  searchInput: { paddingHorizontal: 14 },
   focused: { outlineWidth: 2, outlineOffset: 1, outlineColor: c.save },
   fieldFocused: {
     backgroundColor: c.panel,
@@ -186,20 +189,22 @@ export const styles = {
   record: {
     ...action,
     backgroundColor: c.record,
+  },
+  recordDecoration: {
     backgroundImage: gradient(c.record, c.recordEnd),
     boxShadow: '0 2px 5px rgba(46,143,209,0.26)',
   },
   stop: {
     ...action,
     backgroundColor: c.stop,
+  },
+  stopDecoration: {
     backgroundImage: gradient(c.stop, c.stopEnd),
     boxShadow: '0 2px 5px rgba(210,58,54,0.25)',
   },
   transcribe: { backgroundColor: c.transcribe, borderColor: c.transcribe },
   pressed: { transform: [{ translateY: 1 }] },
   disabled: {
-    backgroundImage: undefined,
-    boxShadow: undefined,
     backgroundColor: c.track,
     borderColor: c.line,
   },
