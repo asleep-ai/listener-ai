@@ -186,6 +186,14 @@ Return JSON using this core structure (additional fields requested by appended i
   "emoji": "📝"
 }`;
 
+const MOBILE_SETTING_KEYS = [
+  'geminiApiKey',
+  'notionApiKey',
+  'notionDatabaseId',
+  'slackWebhookUrl',
+] as const;
+type MobileSettings = Pick<AppConfig, (typeof MOBILE_SETTING_KEYS)[number]>;
+
 export class ConfigService {
   private configPath: string;
   private config: AppConfig = {};
@@ -588,6 +596,17 @@ export class ConfigService {
     if (!parsed) return null;
     const days = Number(parsed.audioOffloadAfterDays ?? 0);
     return Number.isFinite(days) && days > 0 ? Math.floor(days) : 0;
+  }
+
+  // Export the saved values only. Resolved settings can include environment-only credentials.
+  readSavedMobileSettings(): MobileSettings {
+    const config = this.readPersistedConfig();
+    const settings: MobileSettings = {};
+    for (const key of MOBILE_SETTING_KEYS) {
+      const value = config?.[key];
+      if (typeof value === 'string' && value.trim()) settings[key] = value.trim();
+    }
+    return settings;
   }
 
   private readPersistedConfig(): AppConfig | null {

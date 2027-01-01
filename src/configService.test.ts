@@ -72,6 +72,27 @@ function freshDataPath(suffix: string): string {
   return dir;
 }
 
+describe('mobile settings copy', () => {
+  it('exports only saved mobile fields, omitting env defaults, empty fields and unrelated credentials', () => {
+    const dir = freshDataPath('mobile-copy');
+    process.env.GEMINI_API_KEY = 'environment-only';
+    const service = new ConfigService(dir);
+    assert.deepEqual(service.readSavedMobileSettings(), {});
+    const saved = {
+      geminiApiKey: 'fake-gemini',
+      notionApiKey: 'fake-notion',
+      notionDatabaseId: 'test-database',
+      slackWebhookUrl: 'https://hooks.slack.com/services/test/test/test',
+    };
+    const write = (fields: object) =>
+      fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify(fields));
+    write({ ...saved, openaiApiKey: 'private', googleOAuth: { accessToken: 'private' } });
+    assert.deepEqual(service.readSavedMobileSettings(), saved);
+    write({ geminiApiKey: '  ', notionApiKey: 123, slackWebhookUrl: ' fake ' });
+    assert.deepEqual(service.readSavedMobileSettings(), { slackWebhookUrl: 'fake' });
+  });
+});
+
 function fakeJwt(expMs: number, accountId = 'acct_cli'): string {
   const payload = {
     exp: Math.floor(expMs / 1000),

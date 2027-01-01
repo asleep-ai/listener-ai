@@ -9,6 +9,7 @@ import {
   BrowserWindow,
   Menu,
   app,
+  clipboard,
   desktopCapturer,
   dialog,
   globalShortcut,
@@ -1704,6 +1705,43 @@ ipcMain.handle('save-config', async (_, config: Partial<AppConfig>) => {
     console.error('Error saving config:', error);
     reportError(error, { operation: 'config.save', severity: 'error' });
     return { success: false, error: error instanceof Error ? error.message : String(error) };
+  }
+});
+
+ipcMain.handle('copy-mobile-settings', async (event) => {
+  const win = mainWindow;
+  if (
+    backgroundTestMode ||
+    !win ||
+    win.isDestroyed() ||
+    event.sender !== win.webContents ||
+    event.senderFrame !== win.webContents.mainFrame
+  )
+    return 'failed';
+
+  try {
+    const settings = configService.readSavedMobileSettings();
+    const labels = {
+      geminiApiKey: 'Gemini API key',
+      notionApiKey: 'Notion API key',
+      notionDatabaseId: 'Notion database ID',
+      slackWebhookUrl: 'Slack webhook',
+    };
+    const keys = (Object.keys(settings) as (keyof typeof labels)[]).map((key) => labels[key]);
+    if (!keys.length) return 'empty';
+    const { response } = await dialog.showMessageBox(win, {
+      type: 'warning',
+      buttons: ['Cancel', 'Copy'],
+      defaultId: 0,
+      cancelId: 0,
+      message: 'Copy saved credentials for Listener.AI mobile?',
+      detail: `Included: ${keys.join(', ')}.\n\nThe clipboard will contain unmasked values. Other apps, clipboard history and synced devices may retain them. Paste only into Listener.AI on a trusted device.`,
+    });
+    if (response !== 1 || win.isDestroyed() || win !== mainWindow) return 'cancelled';
+    clipboard.writeText(JSON.stringify(settings));
+    return 'copied';
+  } catch {
+    return 'failed';
   }
 });
 

@@ -897,6 +897,8 @@ export async function showConfigModal(options: ConfigModalOptions = {}): Promise
       }
     })
     .catch(() => {});
+  const copyStatus = document.getElementById('mobileCopyStatus');
+  if (copyStatus) copyStatus.textContent = '';
   if (slackWebhookStatus) {
     slackWebhookStatus.textContent = '';
     slackWebhookStatus.className = 'slack-webhook-status';
@@ -1347,6 +1349,27 @@ export function setupConfigModal(): void {
   openaiApiKeyInput = document.getElementById('openaiApiKey') as HTMLInputElement | null;
   sonioxApiKeyInput = document.getElementById('sonioxApiKey') as HTMLInputElement | null;
   liveProviderNotice = document.getElementById('liveProviderNotice');
+  const copyButton = document.querySelector<HTMLButtonElement>('#copyMobileSettings');
+  const copyStatus = document.getElementById('mobileCopyStatus');
+  if (copyButton && copyStatus) {
+    copyButton.addEventListener('click', async () => {
+      copyButton.disabled = true;
+      copyStatus.textContent = '';
+      try {
+        const result = await window.electronAPI.copyMobileSettings();
+        copyStatus.textContent = {
+          copied: 'Copied. Paste in mobile Settings, then clear your clipboard.',
+          empty: 'No saved mobile settings to copy.',
+          cancelled: '',
+          failed: 'Could not copy settings.',
+        }[result];
+      } catch {
+        copyStatus.textContent = 'Could not copy settings.';
+      } finally {
+        copyButton.disabled = false;
+      }
+    });
+  }
   setupModelControls();
   legacyCodexNotice = document.getElementById('legacyCodexNotice');
   chatgptCard = document.getElementById('chatgptCard');

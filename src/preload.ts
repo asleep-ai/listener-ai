@@ -127,6 +127,8 @@ const api = {
   }> => invoke('check-config'),
   saveConfig: (config: ConfigPayload): Promise<{ success: boolean; error?: string }> =>
     invoke('save-config', config),
+  copyMobileSettings: (): Promise<'copied' | 'empty' | 'cancelled' | 'failed'> =>
+    invoke('copy-mobile-settings'),
   getConfig: (): Promise<Record<string, unknown>> => invoke('get-config'),
   // Sign in with ChatGPT (official SIWC). Errors carry the auth store's
   // `code` when it has one (e.g. 'access_denied', 'plan_disabled').

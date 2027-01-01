@@ -552,6 +552,16 @@
           <section class="config-pane" id="config-pane-integrations" data-pane="integrations" role="tabpanel" aria-labelledby="config-tab-integrations" hidden>
             <p class="config-pane-hint">Send summaries to Notion or Slack and back up meetings to Google Drive.</p>
             <fieldset class="config-subgroup">
+              <legend>Listener.AI mobile</legend>
+              <div class="form-group">
+                <small>Save changes first. Copy your saved Gemini key, Notion token and database ID, and Slack webhook for use on your phone.</small>
+                <div class="slack-webhook-row">
+                  <button type="button" id="copyMobileSettings" class="reset-prompt-button">Copy mobile settings</button>
+                  <span id="mobileCopyStatus" class="slack-webhook-status" role="status"></span>
+                </div>
+              </div>
+            </fieldset>
+            <fieldset class="config-subgroup">
               <legend>Notion</legend>
               <div class="form-group">
                 <label for="notionApiKey">Integration token</label>
@@ -586,7 +596,7 @@
                   </ol>
                   <small>If your workspace blocks app installs, ask an admin to do steps 1&ndash;4 for you.</small>
                 </details>
-                <small id="slackWebhookUrlHelp">Stored on this computer only and never logged.</small>
+                <small id="slackWebhookUrlHelp">Stored locally. Copy mobile settings includes this webhook after confirmation.</small>
               </div>
               <div class="form-group">
                 <label class="inline-label">

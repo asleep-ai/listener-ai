@@ -20,6 +20,9 @@ import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
 import { formatReport, recording, search, type Meeting } from '../../packages/core/index.ts';
 import { useRecorder } from './recorder';
+import { getStringAsync } from 'expo-clipboard';
+import { InvalidSetting, parseSettings } from './importSettings';
+import { applyDraft, importDraft } from './importDraft';
 import { useKeepAwake } from 'expo-keep-awake';
 import {
   checkpoint,
@@ -148,6 +151,7 @@ function Library() {
   const [query, setQuery] = useState('');
   const [note, setNote] = useState<Meeting>();
   const [prefs, setPrefs] = useState(false);
+  const [draft, setDraft] = useState<ReturnType<typeof importDraft>>();
   const [values, setValues] = useState(empty);
   const [busy, setBusy] = useState('');
   const [processing, setProcessing] = useState<string>();
@@ -178,7 +182,10 @@ function Library() {
   );
   const blocked = !!busy || rec.busy || rec.recording;
   function back() {
-    if (prefs) {
+    if (draft) {
+      setFocusTarget(undefined);
+      setDraft(undefined);
+    } else if (prefs) {
       setPrefs(false);
       setValues(empty);
     } else setNote(undefined);
@@ -191,7 +198,7 @@ function Library() {
       return true;
     });
     return () => subscription.remove();
-  }, [blocked, prefs, note]);
+  }, [blocked, prefs, note, draft]);
   async function run(label: string, work: () => Promise<void>) {
     if (lock.current || blocked) return;
     lock.current = true;
@@ -303,7 +310,61 @@ function Library() {
       />
     </View>
   );
-  const content = prefs ? (
+  const content = draft ? (
+    <ScrollView style={s.sheet} contentContainerStyle={s.body}>
+      <Text style={s.heading} accessibilityRole="header">
+        Review imported settings
+      </Text>
+      <Text style={s.muted}>
+        Choose what to fill in. Existing values are unchecked. Save in Settings to keep the changes.
+        Clear the clipboard on both devices after importing.
+      </Text>
+      {draft.available.map((field) => {
+        const checked = draft.selected.includes(field);
+        const status = values[field] ? 'Replace existing value' : 'New value';
+        return (
+          <Pressable
+            key={field}
+            accessibilityRole="checkbox"
+            accessibilityState={{ checked }}
+            accessibilityLabel={labels[field] + ', ' + status}
+            onPress={() =>
+              setDraft({
+                ...draft,
+                selected: checked
+                  ? draft.selected.filter((f) => f !== field)
+                  : [...draft.selected, field],
+              })
+            }
+            onFocus={() => setFocusTarget(field)}
+            onBlur={() => setFocusTarget(undefined)}
+            style={({ pressed }) => [
+              s.item,
+              checked && s.itemPressed,
+              pressed && s.pressed,
+              focusTarget === field && s.focused,
+            ]}
+          >
+            <View style={s.itemContent}>
+              <Text style={s.label}>{labels[field]}</Text>
+              <Text style={s.muted}>•••••••• · {status}</Text>
+            </View>
+            <Text style={checked ? s.accent : s.muted}>{checked ? 'Selected' : 'Select'}</Text>
+          </Pressable>
+        );
+      })}
+      <Button
+        label="Apply selected"
+        variant="save"
+        disabled={!draft.selected.length}
+        onPress={() => {
+          setFocusTarget(undefined);
+          setValues(applyDraft(values, draft));
+          setDraft(undefined);
+        }}
+      />
+    </ScrollView>
+  ) : prefs ? (
     <ScrollView style={s.sheet} keyboardShouldPersistTaps="handled" contentContainerStyle={s.body}>
       <Text style={s.heading} accessibilityRole="header">
         Settings
@@ -311,6 +372,25 @@ function Library() {
       <Text style={s.muted}>
         Stored securely on this device. Leave a field empty to remove its value.
       </Text>
+      <Button
+        label="Import from clipboard"
+        disabled={blocked}
+        onPress={() =>
+          void run('Reading clipboard', async () => {
+            try {
+              const incoming = parseSettings(await getStringAsync());
+              setDraft(importDraft(values, incoming));
+            } catch (error) {
+              Alert.alert(
+                'Could not import settings',
+                error instanceof InvalidSetting
+                  ? 'Check the format of ' + labels[error.field] + ' and try again.'
+                  : 'Copy settings from Listener.AI on desktop, a single supported value, or KEY=value lines. Check for missing, duplicate or unsupported fields.',
+              );
+            }
+          })
+        }
+      />
       {fields.map((field) => (
         <View key={field} style={s.stack}>
           <Text style={s.label}>{labels[field]}</Text>

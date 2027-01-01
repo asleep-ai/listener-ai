@@ -46,6 +46,14 @@ The root release workflow only publishes the desktop and CLI products.
   Mobile never mirrors deletions to the phone, overwrites PC edits or syncs
   local credentials. A failed upload may leave a hidden staging folder.
 
+## Import credentials from the desktop
+
+1. Save changes on the desktop, then open Settings → Integrations → Copy mobile settings. Confirm only on a trusted device. The JSON contains unmasked saved values. Clipboard history and synced devices may retain copies. For Android without a shared clipboard, transfer the text using a trusted password manager’s encrypted note. Avoid messaging services and clear the clipboard after use.
+2. With the text on your phone’s clipboard, open Settings → Import from clipboard. The app reads text only on request. Check the masked fields and select any existing values you want to replace.
+3. Tap Apply selected, then Save settings. Cancel to discard the draft. Missing fields keep their current values. Google sign-in is separate.
+
+The importer accepts desktop JSON (`geminiApiKey`, `notionApiKey`, `notionDatabaseId`, `slackWebhookUrl`), corresponding `KEY=value` lines (`GEMINI_API_KEY`, `NOTION_API_KEY`, `NOTION_DATABASE_ID`, `SLACK_WEBHOOK_URL`), or a single recognized value. Copy a Notion database link to extract its ID. A malformed or ambiguous import leaves the form unchanged. Use the individual fields for unsupported formats.
+
 ## Internal acceptance
 
 On each signed device, check denial and grant, start from cold launch, lock
